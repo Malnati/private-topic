@@ -50,11 +50,44 @@ O backend deriva `rpId` do nome do host. Se definir `VAULT_RP_ID`, use exatament
 | `VAULT_STATE` | Origem, aparelhos, convites e eventos | Mantenha em disco persistente com acesso restrito. A origem fica vinculada ao banco. |
 | `VAULT_TRANSIENT` | Entregas cifradas, desafios e recibos | Use um diretório volátil como `/run` em tmpfs. A perda do arquivo descarta as entregas pendentes. |
 
-Use dois caminhos absolutos diferentes e diretórios privados. A [unidade systemd](private-topic.service) cria esses diretórios com modo `0700` e preserva o diretório de execução entre reinícios do serviço. Confira com `findmnt /run` se o sistema descarta o conteúdo ao reiniciar o host.
+Use dois caminhos absolutos diferentes e diretórios privados. A unidade do systemd abaixo cria esses diretórios com modo `0700` e preserva o diretório de execução entre reinícios do serviço. Confira com `findmnt /run` se o sistema descarta o conteúdo ao reiniciar o host.
+
+### Configurar o serviço systemd
+
+Salve o bloco abaixo em `/etc/systemd/system/private-topic.service` como administrador.
+
+```ini
+[Unit]
+Description=Private Topic - Caixa Privada
+After=network.target
+
+[Service]
+User=private-topic
+Group=private-topic
+WorkingDirectory=/opt/private-topic
+EnvironmentFile=/etc/private-topic/vault.env
+ExecStart=/opt/private-topic/.venv/bin/python -B -m uvicorn src.backend.mailbox:create_app --factory --host 127.0.0.1 --port 9000 --no-access-log --no-proxy-headers
+StateDirectory=private-topic
+StateDirectoryMode=0700
+RuntimeDirectory=private-topic
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Ajuste as permissões, valide a unidade e inicie o serviço.
 
 ```bash
-cd /opt/private-topic
-install -m 0644 docs/private-topic.service /etc/systemd/system/private-topic.service
+chmod 0644 /etc/systemd/system/private-topic.service
 systemd-analyze verify /etc/systemd/system/private-topic.service
 systemctl daemon-reload
 systemctl enable --now private-topic
@@ -64,10 +97,40 @@ curl -fsS http://127.0.0.1:9000/reader.json
 
 ## Publicar o aplicativo e a API
 
-1. Publique o conteúdo de [frontend/standalone/push](https://github.com/Malnati/private-subscriber/tree/main/frontend/standalone/push) em `/srv/private-subscriber/current`. O Caddy precisa ler o `index.html` diretamente nessa pasta. Deixe o código Python, os bancos e os segredos fora dela.
-2. Adapte o [Caddyfile](Caddyfile) ao domínio. Use o bloco do site no arquivo de configuração do Caddy, preservando os demais sites. As variáveis opcionais `CAIXA_HOST`, `CAIXA_ROOT` e `CAIXA_API` pertencem ao ambiente do Caddy.
-3. Encaminhe **tanto `/reader.json` quanto `/vault/*`** à API sem remover os prefixos. Se já usa o exemplo do Private Subscriber, substitua a regra que serve um `reader.json` estático. Evite cache nessas rotas e preserve o cabeçalho `Origin`.
-4. Aponte o DNS para o host e permita as portas 80 e 443 para o Caddy. Valide antes de recarregar.
+Publique o conteúdo de [frontend/standalone/push](https://github.com/Malnati/private-subscriber/tree/main/frontend/standalone/push) em `/srv/private-subscriber/current`. O Caddy precisa ler o `index.html` diretamente nessa pasta. Deixe o código Python, os bancos e os segredos fora dela.
+
+### Exemplo de configuração do Caddy
+
+Adapte o bloco abaixo ao seu domínio e inclua-o em `/etc/caddy/Caddyfile`, preservando os demais sites. Para substituir os valores padrão, defina `CAIXA_HOST`, `CAIXA_ROOT` e `CAIXA_API` no ambiente do Caddy.
+
+```caddyfile
+{$CAIXA_HOST:caixa.example.org} {
+	root * {$CAIXA_ROOT:/srv/private-subscriber/current}
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		Content-Security-Policy "frame-ancestors 'none'"
+	}
+
+	@api path /reader.json /vault/*
+	handle @api {
+		reverse_proxy {$CAIXA_API:127.0.0.1:9000}
+	}
+
+	handle {
+		header Cache-Control "no-cache"
+		@manifest path /app.webmanifest
+		header @manifest Content-Type application/manifest+json
+		file_server
+	}
+}
+```
+
+Encaminhe **tanto `/reader.json` quanto `/vault/*`** à API sem remover os prefixos. Se já usa o exemplo do Private Subscriber, substitua a regra que serve um `reader.json` estático. Evite cache nessas rotas e preserve o cabeçalho `Origin`.
+
+### Validar a publicação
+
+Aponte o DNS para o host e permita as portas 80 e 443 para o Caddy. Valide antes de recarregar.
 
 ```bash
 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
