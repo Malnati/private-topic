@@ -2,7 +2,8 @@ import { DurableObject } from "cloudflare:workers";
 import {
   check,
   Refusal,
-  ttl,
+  MESSAGE_TTL_SECONDS,
+  topics,
   id,
   token,
   digest,
@@ -214,7 +215,7 @@ export class Mailbox extends DurableObject {
       devices.map((d) => envelope(d.spki, text)),
     );
     const created = now();
-    const expires = created + (test ? 120 : ttl.get(topic));
+    const expires = created + MESSAGE_TTL_SECONDS;
     await this.schedule(expires);
     this.ctx.storage.transactionSync(() => {
       if (test) {
@@ -263,7 +264,7 @@ export class Mailbox extends DurableObject {
           ? { approved: false, proof: row.proof }
           : {
               approved: true,
-              topics: [...ttl.keys()],
+              topics: [...topics],
               items: this.rows(
                 "SELECT id,topic,created FROM copies WHERE device=? AND expires>? ORDER BY created DESC,rowid DESC",
                 device,

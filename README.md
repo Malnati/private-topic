@@ -30,13 +30,13 @@ curl --fail-with-body https://private-topic.aneety.com/deploy \
   --data-binary 'Versão publicada com sucesso.'
 ```
 
-O servidor responde com HTTP 201, o identificador da entrega e o prazo de expiração. A resposta confirma o armazenamento. O recebimento do aviso depende do navegador e da permissão no aparelho.
+O servidor responde com HTTP 201, o identificador da entrega e o horário de expiração. O prazo de 60 segundos começa na publicação. A resposta confirma o armazenamento. O recebimento do aviso depende do navegador e da permissão no aparelho.
 
 | Tópico | Prazo | Leitura |
 | --- | --- | --- |
-| `security` | 5 minutos | Única para a caixa inteira |
-| `recovery` | 2 minutos | Única para a caixa inteira |
-| `application`, `deploy`, `grafana` | 24 horas | Cada aparelho pode reabrir ou excluir a própria cópia |
+| `security` | 60 segundos | Única para a caixa inteira |
+| `recovery` | 60 segundos | Única para a caixa inteira |
+| `application`, `deploy`, `grafana` | 60 segundos | Cada aparelho pode reabrir ou excluir a própria cópia |
 
 ## Da vinculação à leitura
 

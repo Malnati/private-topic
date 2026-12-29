@@ -28,7 +28,10 @@ test("real PWA, two virtual authenticators, isolated copies, one-time delivery a
     return r.json();
   }
 
-  async function enroll() {
+  async function enroll(scanServer = false) {
+    const header = "x-private-topic-server";
+    const server = "https://private-topic.aneety.com";
+    const selections = [];
     const page = await browser.newPage({
       serviceWorkers: "block",
       permissions: ["clipboard-write", "clipboard-read"],
@@ -75,21 +78,21 @@ test("real PWA, two virtual authenticators, isolated copies, one-time delivery a
       const url = new URL(req.url());
       if (url.origin !== origin) return route.abort();
       const path = url.pathname;
+      if (path === "/servidor.svg") {
+        return route.fulfill({ path: resolve("docs/imagens/servidor.svg") });
+      }
       if (path === "/reader.json" || path.startsWith("/vault/")) {
-        const r =
-          path === "/reader.json"
-            ? await pwa.fetch(req.url())
-            : await post(
-                pwa,
-                path,
-                req.postDataJSON(),
-                null,
-                req.headers().origin,
-              );
+        const headers = req.headers();
+        if (path.startsWith("/vault/")) selections.push(headers[header]);
+        const r = await pwa.fetch(req.url(), {
+          method: req.method(),
+          headers,
+          body: req.postData() ?? undefined,
+        });
         if (!r.ok) t.diagnostic(path + " " + r.status);
         return route.fulfill({
           status: r.status,
-          contentType: "application/json",
+          headers: Object.fromEntries(r.headers),
           body: await r.text(),
         });
       }
@@ -98,6 +101,33 @@ test("real PWA, two virtual authenticators, isolated copies, one-time delivery a
       });
     });
     await page.goto(origin);
+    if (scanServer) {
+      // Feed the actual SVG through the PWA camera and QR decoder.
+      await page.evaluate(async () => {
+        const img = new Image();
+        img.src = "/servidor.svg";
+        await img.decode();
+        navigator.mediaDevices.getUserMedia = async () => {
+          const canvas = document.createElement("canvas");
+          canvas.width = img.width;
+          canvas.height = img.height;
+          const ctx = canvas.getContext("2d");
+          const stream = canvas.captureStream(15);
+          const timer = setInterval(() => {
+            if (!stream.active) return clearInterval(timer);
+            ctx.drawImage(img, 0, 0);
+          }, 60);
+          return stream;
+        };
+      });
+      await page.click("#scan");
+      const notice = page.getByText("Servidor configurado: " + server);
+      await notice.waitFor();
+      assert.equal(await page.inputValue("#code"), "");
+      assert.equal(selections.length, 0);
+      await page.reload();
+      await notice.waitFor();
+    }
     await page.fill("#code", (await op("pair")).code);
     await page.click("#pair");
     await page.waitForSelector("#device:not(:empty)");
@@ -112,23 +142,37 @@ test("real PWA, two virtual authenticators, isolated copies, one-time delivery a
     await page
       .getByText("Avisos ativados neste aparelho.", { exact: false })
       .waitFor();
+    assert.ok(selections.length > 0);
+    assert.ok(
+      selections.every((value) => value === (scanServer ? server : undefined)),
+    );
     return { page, device };
   }
-  const { page, device } = await enroll();
+  const { page, device } = await enroll(true);
   const second = await enroll();
+  function checkExpiry(start, expires) {
+    assert.ok(
+      expires >= start + 60 && expires <= Math.floor(Date.now() / 1000) + 60,
+    );
+  }
+  const start = Math.floor(Date.now() / 1000);
   const msg = await op("test", { device });
+  checkExpiry(start, msg.expires);
   await page.locator("#deliveries button").click();
   await page.getByText("Entrega aberta.", { exact: false }).waitFor();
   assert.ok((await op("receipt", { device, id: msg.id })).opened);
   await page.getByRole("button", { name: "Excluir" }).click();
   for (const topic of topics) {
+    const sent = Math.floor(Date.now() / 1000);
     const r = await post(api, "/" + topic, "Teste " + topic, publisher);
     assert.equal(r.status, 201);
     const { expires } = await r.json();
-    const ttl = topic === "recovery" ? 120 : topic === "security" ? 300 : 86400;
-    assert.ok(Math.abs(expires - Date.now() / 1000 - ttl) < 5);
+    checkExpiry(sent, expires);
   }
   await page.getByText("5 mensagens", { exact: true }).waitFor();
+  const labels = await page.locator("#deliveries small").allTextContents();
+  assert.equal(labels.filter((s) => s === "Leitura única · 60 s").length, 2);
+  assert.equal(labels.filter((s) => s === "Disponível por 60 s").length, 3);
   const button = (p, topic) =>
     p
       .locator("#deliveries section")
@@ -149,6 +193,7 @@ test("real PWA, two virtual authenticators, isolated copies, one-time delivery a
   assert.equal(await second.page.innerText("#message"), "Teste application");
   assert.equal(notifications.length, 11);
   for (const n of notifications) {
+    assert.equal(n.headers.get("ttl"), "60");
     assert.equal(n.headers.get("content-encoding"), "aes128gcm");
     assert.match(n.headers.get("authorization"), /^vapid t=/);
     assert.equal(n.body.byteLength, 4096);
@@ -159,4 +204,8 @@ test("real PWA, two virtual authenticators, isolated copies, one-time delivery a
     { missing: true },
   );
   assert.equal((await op("list")).devices.length, 1);
+  await second.page
+    .getByText("Nenhuma mensagem disponível", { exact: true })
+    .waitFor({ timeout: 70000 });
+  assert.equal(await second.page.locator("#deliveries button").count(), 0);
 });

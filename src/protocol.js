@@ -7,12 +7,13 @@ import {
 } from "@simplewebauthn/server";
 import { buildPushPayload } from "@block65/webcrypto-web-push";
 
-export const ttl = new Map([
-  ["security", 300],
-  ["recovery", 120],
-  ["application", 86400],
-  ["grafana", 86400],
-  ["deploy", 86400],
+export const MESSAGE_TTL_SECONDS = 60;
+export const topics = new Set([
+  "security",
+  "recovery",
+  "application",
+  "grafana",
+  "deploy",
 ]);
 
 export function check(condition, status = 403) {
@@ -165,7 +166,7 @@ export async function validatePush({ endpoint, auth, p256dh }) {
 
 export async function push(subscription, vapid) {
   const payload = await buildPushPayload(
-    { data: "Nova atividade", options: { ttl: 60 } },
+    { data: "Nova atividade", options: { ttl: MESSAGE_TTL_SECONDS } },
     subscription,
     vapid,
   );
