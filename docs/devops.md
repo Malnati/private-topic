@@ -2,6 +2,15 @@
 
 # Operar a Caixa Privada no Cloudflare Workers
 
+<p align="center">
+  <img src="imagens/servidor.svg" width="296" alt="QR Code para configurar https://private-topic.aneety.com no Private Subscriber">
+  <br>
+  <strong>Servidor da Caixa Privada</strong><br>
+  <code>https://private-topic.aneety.com</code>
+</p>
+
+Na tela **Vincular aparelho** do [Private Subscriber](https://private-subscriber.aneety.com), toque na câmera e leia o QR Code acima. Aguarde a confirmação **Servidor configurado**. Para vincular o aparelho, leia em seguida o convite de 60 segundos gerado no [terminal privado](#terminal-privado). O QR público configura apenas o servidor e não concede acesso à caixa.
+
 | Endereço | Responsabilidade |
 | --- | --- |
 | [private-subscriber.aneety.com](https://private-subscriber.aneety.com) | Serve o PWA, a configuração pública e as chamadas do leitor. |
@@ -42,14 +51,14 @@ export ADMIN_TOKEN
 node scripts/mailbox.js pair
 ```
 
-Peça ao destinatário que siga o [guia de vinculação](uso.md#vincular-o-aparelho). O QR Code e o código de 32 caracteres valem por 60 segundos. O cadastro pendente expira em cinco minutos. Compare os oito grupos do identificador nos dois dispositivos antes de aprovar.
+Peça ao destinatário que siga o [guia de vinculação](uso.md#vincular-o-aparelho). O QR Code do convite e o código de 32 caracteres valem por 60 segundos. O cadastro pendente expira em cinco minutos. Compare os oito grupos do identificador nos dois dispositivos antes de aprovar.
 
 | Comando | Ação |
 | --- | --- |
 | `node scripts/mailbox.js pair` | Gera um convite e invalida o código anterior. |
 | `node scripts/mailbox.js list` | Lista os identificadores e o estado de cada aparelho. |
 | `node scripts/mailbox.js approve ID` | Aprova um cadastro confirmado pelo PWA. Digite novamente o ID quando solicitado. |
-| `node scripts/mailbox.js test ID` | Envia um teste ao aparelho selecionado e aguarda o recibo por até 120 segundos. |
+| `node scripts/mailbox.js test ID` | Envia um teste ao aparelho selecionado e aguarda o recibo por até 60 segundos. |
 | `node scripts/mailbox.js revoke ID` | Revoga o aparelho, remove suas cópias e cancela convites e cadastros pendentes da caixa. |
 
 Substitua `ID` pelos 32 caracteres sem espaços. Ao sair, execute `unset ADMIN_TOKEN`. A caixa aceita até 12 aparelhos, incluindo os pendentes. As entregas anteriores ao cadastro não são copiadas para o novo aparelho.
@@ -67,9 +76,9 @@ printf '%s' 'Implantação concluída.' | curl --fail-with-body --silent --show-
 
 | Caminho | Validade | Abertura |
 | --- | --- | --- |
-| `/security` | 5 minutos | Leitura única na caixa |
-| `/recovery` | 2 minutos | Leitura única na caixa |
-| `/application`, `/deploy`, `/grafana` | 24 horas | Releitura e exclusão por aparelho |
+| `/security` | 60 segundos | Leitura única na caixa |
+| `/recovery` | 60 segundos | Leitura única na caixa |
+| `/application`, `/deploy`, `/grafana` | 60 segundos | Releitura e exclusão por aparelho |
 
 HTTP 201 retorna `id` e `expires`, em segundos Unix, após gravar as cópias cifradas. O aviso é enviado separadamente. Uma nova publicação gera outra entrega, mesmo que o texto seja igual.
 
@@ -104,6 +113,8 @@ A primeira implantação usa a migração `v1` com `new_sqlite_classes` para a c
 ### Armazenamento
 
 O Durable Object serializa as operações da caixa em SQLite. Ao publicar, o serviço processa o texto em memória, cifra cada cópia com AES-GCM e protege a chave com RSA-OAEP do aparelho. A leitura exige verificação do usuário por WebAuthn. O primeiro resgate de uma entrega de leitura única remove todas as cópias.
+
+Todas as mensagens, inclusive as de teste, expiram **60 segundos após a publicação**. A partir desse instante, a caixa bloqueia a leitura mesmo que o alarme de limpeza ainda não tenha executado.
 
 O serviço mantém os cadastros e inscrições até a revogação ou remoção. Valida a expiração durante as operações e agenda alarmes para limpar convites, desafios, cópias, recibos e autorizações de exclusão. A expiração lógica não garante eliminação imediata de cópias de recuperação da plataforma. Os bancos locais da versão anterior não são importados.
 

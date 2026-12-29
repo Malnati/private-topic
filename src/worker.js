@@ -1,6 +1,6 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { Buffer } from "node:buffer";
-import { Refusal, check, ttl } from "./protocol.js";
+import { Refusal, check, topics } from "./protocol.js";
 export { Mailbox } from "./mailbox.js";
 
 const admin = new Set(["pair", "list", "approve", "revoke", "test", "receipt"]);
@@ -103,7 +103,7 @@ async function handle(request, env, internal) {
     check(request.method === "POST", 404);
     const [, section, action] =
       url.pathname.match(/^\/(?:(admin|vault)\/)?([a-z]+)$/) ?? [];
-    const publish = !section && ttl.has(action);
+    const publish = !section && topics.has(action);
     if (internal) {
       check(section === "vault" && reader.has(action), 404);
       check(request.headers.get("Origin") === origin);

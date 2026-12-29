@@ -9,12 +9,12 @@ Abra a [Caixa Privada](https://private-subscriber.aneety.com) e confira o endere
 <img align="right" src="imagens/vincular.png" width="215" alt="Vincular aparelho no leitor protegido">
 
 1. Confira o domínio antes de abrir a caixa. No **iPhone ou iPad**, abra no Safari e use **Compartilhar → Adicionar à Tela de Início**. No **Android**, use **Instalar aplicativo** no menu do Chrome.
-2. Abra o app pelo ícone do sino. Só então solicite o convite ao operador.
+2. Abra o app pelo ícone do sino. Se quiser configurar o servidor pela câmera, leia o [QR Code público](devops.md#operar-a-caixa-privada-no-cloudflare-workers). Depois, solicite o convite ao operador.
 3. Toque na câmera e leia o QR Code ou digite os 32 caracteres em **Código do terminal**. O convite vence em **60 segundos**.
 4. Toque em **Criar chave de acesso**. Confirme com o PIN ou a biometria do próprio aparelho.
 5. Compare os oito grupos do identificador com o operador. Se todos coincidirem, aguarde a aprovação com o app aberto. O cadastro pendente vence em **cinco minutos**.
 
-Se os identificadores forem diferentes, interrompa a vinculação. Mantenha o QR Code e o convite em sigilo. O operador nunca precisa do seu PIN.
+Se os identificadores forem diferentes, interrompa a vinculação. Mantenha o convite e seu QR Code em sigilo. O operador nunca precisa do seu PIN.
 
 <br clear="right">
 
@@ -29,11 +29,11 @@ Após a aprovação, peça uma entrega de teste. Abra a caixa, toque na mensagem
 
 | Tópico | Prazo para abrir | O que acontece ao abrir |
 | --- | --- | --- |
-| `recovery` | 2 minutos | A primeira abertura consome a entrega em toda a caixa. |
-| `security` | 5 minutos, ou 2 para o teste | A entrega também é de leitura única. O teste vai apenas para o aparelho escolhido. |
-| `application`, `deploy` e `grafana` | 24 horas | Você pode reabrir até o vencimento ou excluir a cópia do seu aparelho. |
+| `recovery` | 60 segundos | A primeira abertura consome a entrega em toda a caixa. |
+| `security` | 60 segundos | A entrega também é de leitura única. O teste vai apenas para o aparelho escolhido. |
+| `application`, `deploy` e `grafana` | 60 segundos | Você pode reabrir até o vencimento ou excluir a cópia do seu aparelho. |
 
-Para entregas de **leitura única**, espere até poder ler sem interrupções. Se a conexão cair durante a abertura, a entrega pode já ter sido consumida.
+O prazo começa na publicação. Abrir a mensagem não renova o prazo. Para entregas de **leitura única**, espere até poder ler sem interrupções. Se a conexão cair durante a abertura, a entrega pode já ter sido consumida.
 
 O texto aparece por até **30 segundos**. Se mudar de aplicativo ou de janela, ele some antes. Para copiar, toque no ícone de duas folhas e aguarde **Mensagem copiada**. Para excluir, toque na lixeira e confira se aparece **Mensagem excluída**. A exclusão não limpa a área de transferência do aparelho.
 

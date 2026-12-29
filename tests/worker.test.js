@@ -43,6 +43,20 @@ test("reader config, origin and inactive device", async () => {
     storage: "private-subscriber-prod",
   });
   assert.match(response.headers.get("cache-control"), /no-store/);
+  assert.equal(
+    response.headers.get("X-Private-Topic-Server"),
+    "https://private-topic.aneety.com",
+  );
+  const mismatch = await pwa.fetch(origin + "/vault/config", {
+    method: "POST",
+    headers: {
+      Origin: origin,
+      "Content-Type": "application/json",
+      "X-Private-Topic-Server": "https://private-topic.aneety.com.invalid",
+    },
+    body: "{}",
+  });
+  assert.equal(mismatch.status, 403);
   assert.equal((await post(pwa, "/vault/config", {}, null, null)).status, 403);
   assert.equal(
     (await post(pwa, "/vault/config", {}, null, "https://localhost:4321"))
