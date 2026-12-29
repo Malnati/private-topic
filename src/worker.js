@@ -1,6 +1,8 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { Buffer } from "node:buffer";
-import { Refusal, check, topics } from "./protocol.js";
+import { timingSafeEqual } from "node:crypto";
+import { validName } from "./topics.js";
+import { Refusal, check } from "./protocol.js";
 export { Mailbox } from "./mailbox.js";
 
 const admin = new Set(["pair", "list", "approve", "revoke", "test", "receipt"]);
@@ -28,26 +30,43 @@ function json(body, status = 200) {
   });
 }
 
-function authorize(request, env, topic) {
+const validToken = (value) =>
+  typeof value === "string" && /^[!-~]{32,256}$/.test(value);
+const equal = (a, b) =>
+  validToken(a) &&
+  validToken(b) &&
+  a.length === b.length &&
+  timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+function authorize(request, env, publish) {
   const supplied = request.headers
     .get("Authorization")
     ?.match(/^Bearer ([!-~]{32,256})$/)?.[1];
   check(supplied, 401);
-  const matches = (secret) =>
-    typeof secret === "string" &&
-    secret.length === supplied.length &&
-    /^[!-~]+$/.test(secret) &&
-    crypto.subtle.timingSafeEqual(Buffer.from(secret), Buffer.from(supplied));
-  const operator = matches(env.ADMIN_TOKEN);
-  if (!topic) return check(operator);
-  const publishers = JSON.parse(env.PUBLISHERS || "[]");
-  const allowed = publishers.filter((p) => matches(p.token));
-  check(
-    !operator &&
-      allowed.length === 1 &&
-      Array.isArray(allowed[0].topics) &&
-      allowed[0].topics.includes(topic),
-  );
+  const operator = equal(supplied, env.ADMIN_TOKEN);
+  check(publish ? !operator : operator);
+  const registry = JSON.parse(env.PUBLISHERS ?? "[]");
+  check(Array.isArray(registry), 500);
+  const ids = new Set();
+  const tokens = new Set();
+  let publisher;
+  for (const entry of registry) {
+    check(
+      typeof entry?.id === "string" &&
+        Object.keys(entry).length === 2 &&
+        !tokens.has(entry.token) &&
+        /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(entry.id) &&
+        !ids.has(entry.id) &&
+        validToken(entry.token),
+      500,
+    );
+    ids.add(entry.id);
+    tokens.add(entry.token);
+    check(!equal(entry.token, env.ADMIN_TOKEN));
+    if (equal(supplied, entry.token)) publisher = entry.id;
+  }
+  if (publish) check(publisher);
+  return { publisher, ids };
 }
 
 async function body(request, plain) {
@@ -102,8 +121,11 @@ async function handle(request, env, internal) {
     }
     check(request.method === "POST", 404);
     const [, section, action] =
-      url.pathname.match(/^\/(?:(admin|vault)\/)?([a-z]+)$/) ?? [];
-    const publish = !section && topics.has(action);
+      url.pathname.match(
+        /^\/(?:(admin|vault)\/)?(topics\/(?:create|list|update|disable)|[a-z][a-z0-9_-]{0,63})$/,
+      ) ?? [];
+    const publish = !section && validName(action);
+    let auth;
     if (internal) {
       check(section === "vault" && reader.has(action), 404);
       check(request.headers.get("Origin") === origin);
@@ -114,12 +136,32 @@ async function handle(request, env, internal) {
         });
       }
     } else {
-      check(publish || (section === "admin" && admin.has(action)), 404);
-      authorize(request, env, publish ? action : null);
+      check(
+        publish ||
+          (section === "admin" &&
+            (admin.has(action) || action.startsWith("topics/"))),
+        404,
+      );
+      auth = authorize(request, env, publish);
     }
     const data = await body(request, publish);
+    if (
+      section === "admin" &&
+      action.startsWith("topics/") &&
+      Array.isArray(data.publisherIds)
+    ) {
+      check(
+        data.publisherIds.every((id) => auth.ids.has(id)),
+        400,
+      );
+    }
     const box = env.MAILBOX.getByName(origin);
-    const result = await box.run(section ?? "publish", action, data);
+    const result = await box.run(
+      section ?? "publish",
+      action,
+      data,
+      auth?.publisher,
+    );
     return json(result.body, result.status);
   } catch (error) {
     return json(

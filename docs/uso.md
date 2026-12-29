@@ -21,19 +21,22 @@ Se os identificadores forem diferentes, interrompa a vinculação. Mantenha o co
 ## Abrir uma mensagem
 
 <p align="center">
-  <a href="imagens/caixa.png"><img src="imagens/caixa.png" width="36%" alt="Caixa com os tópicos security e deploy"></a>
-  <a href="imagens/leitura.png"><img src="imagens/leitura.png" width="36%" alt="Texto de uma entrega do tópico deploy"></a>
+  <a href="imagens/caixa.png"><img src="imagens/caixa.png" width="36%" alt="Caixa com dois tópicos personalizados"></a>
+  <a href="imagens/leitura.png"><img src="imagens/leitura.png" width="36%" alt="Texto de uma entrega de exemplo"></a>
 </p>
 
 Após a aprovação, peça uma entrega de teste. Abra a caixa, toque na mensagem e confirme sua identidade. O operador recebe a confirmação no terminal quando você abre o teste.
 
-| Tópico | Prazo para abrir | O que acontece ao abrir |
-| --- | --- | --- |
-| `recovery` | 60 segundos | A primeira abertura consome a entrega em toda a caixa. |
-| `security` | 60 segundos | A entrega também é de leitura única. O teste vai apenas para o aparelho escolhido. |
-| `application`, `deploy` e `grafana` | 60 segundos | Você pode reabrir até o vencimento ou excluir a cópia do seu aparelho. |
+A caixa começa com o tópico **private**. O operador pode criar outros e mudar as regras de cada um. A validade começa na publicação e varia de **1 segundo a 24 horas**. O padrão inicial de **private** é de 24 horas com releitura. O teste administrativo é individual, de leitura única, e vence em **120 segundos**.
 
-O prazo começa na publicação. Abrir a mensagem não renova o prazo. Para entregas de **leitura única**, espere até poder ler sem interrupções. Se a conexão cair durante a abertura, a entrega pode já ter sido consumida.
+| Modo | Ao abrir |
+| --- | --- |
+| Leitura única | A primeira abertura consome a mensagem em todos os aparelhos. |
+| Releitura | Você pode reabrir até o vencimento ou excluir a cópia do seu aparelho. |
+
+As capturas ilustram tópicos configurados pelo operador. A versão atual do leitor pode mostrar um prazo fixo de 60 segundos. Confirme a validade com o operador. Desativar um tópico mantém as mensagens pendentes até o vencimento original.
+
+Abrir a mensagem não renova o prazo. Para entregas de **leitura única**, espere até poder ler sem interrupções. Se a conexão cair durante a abertura, a entrega pode já ter sido consumida.
 
 O texto aparece por até **30 segundos**. Se mudar de aplicativo ou de janela, ele some antes. Para copiar, toque no ícone de duas folhas e aguarde **Mensagem copiada**. Para excluir, toque na lixeira e confira se aparece **Mensagem excluída**. A exclusão não limpa a área de transferência do aparelho.
 

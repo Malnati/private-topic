@@ -21,22 +21,30 @@
 
 ## Publicar uma mensagem
 
-Com um aparelho aprovado e um [token autorizado](docs/devops.md#credenciais) para `deploy`, execute no terminal do publicador.
+Cada caixa começa apenas com `private`, ativo, com releitura por até **86.400 segundos** e sem publicadores autorizados. [Libere o primeiro publicador](docs/devops.md#liberar-a-primeira-publicação) e aprove um aparelho. Defina `PUBLISHER_TOKEN` no terminal do publicador e execute o comando abaixo.
 
 ```bash
-curl --fail-with-body https://private-topic.aneety.com/deploy \
-  -H "Authorization: Bearer $PRIVATE_TOPIC_TOKEN" \
-  -H 'Content-Type: text/plain' \
-  --data-binary 'Versão publicada com sucesso.'
+export PRIVATE_TOPIC_URL=https://private-topic.aneety.com
+printf 'Authorization: Bearer %s\n' "$PUBLISHER_TOKEN" |
+  curl --fail-with-body -sS "$PRIVATE_TOPIC_URL/private" \
+    -H @- -H 'Content-Type: text/plain' \
+    --data-binary 'Mensagem de monitoramento'
 ```
 
-O servidor responde com HTTP 201, o identificador da entrega e o horário de expiração. O prazo de 60 segundos começa na publicação. A resposta confirma o armazenamento. O recebimento do aviso depende do navegador e da permissão no aparelho.
+A resposta HTTP 201 traz o identificador da entrega e o vencimento absoluto. O aviso Web Push é assíncrono.
 
-| Tópico | Prazo | Leitura |
-| --- | --- | --- |
-| `security` | 60 segundos | Única para a caixa inteira |
-| `recovery` | 60 segundos | Única para a caixa inteira |
-| `application`, `deploy`, `grafana` | 60 segundos | Cada aparelho pode reabrir ou excluir a própria cópia |
+## Administrar sem novo deploy
+
+O administrador [configura os tópicos pela API](docs/devops.md#administrar-tópicos). Cada caixa mantém suas políticas e permissões no SQLite do Durable Object. Tokens ficam nos secrets da Cloudflare.
+
+| POST autenticado com `ADMIN_TOKEN` | Resultado |
+| --- | --- |
+| `/admin/topics/create` | Cadastra nome, TTL de 1 a 86.400 segundos, modo de leitura, estado e IDs autorizados. |
+| `/admin/topics/list` | Lista políticas e IDs sem expor tokens. |
+| `/admin/topics/update` | Altera os campos enviados, substitui permissões ou reativa o tópico. |
+| `/admin/topics/disable` | Interrompe novos envios e mantém entregas pendentes. |
+
+A política registrada na publicação acompanha cada mensagem. A revogação de um publicador vale para novos envios. Para atualizar uma caixa, consulte o [guia de transição](docs/devops.md#atualizar-uma-instalação-existente).
 
 ## Da vinculação à leitura
 
@@ -46,7 +54,7 @@ O servidor responde com HTTP 201, o identificador da entrega e o horário de exp
   <a href="docs/imagens/leitura.png"><img width="32%" src="docs/imagens/leitura.png" alt="Mensagem aberta com botões para copiar e excluir"></a>
 </p>
 
-*Capturas do Private Subscriber conectado a este backend em Chromium, com dados fictícios e avisos simulados.*
+*Capturas do Private Subscriber conectado a este backend em Chromium, com exemplos de tópicos personalizados e avisos simulados. O prazo real depende da política do servidor.*
 
 1. **Vincule** o aparelho com o código de 60 segundos. Confira o identificador com o operador.
 2. **Escolha** uma entrega por tópico. A indicação de leitura única vale para todos os aparelhos da caixa.

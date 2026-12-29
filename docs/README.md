@@ -14,6 +14,8 @@ O [Private Subscriber](https://private-subscriber.aneety.com) é o aplicativo de
 ## Publicar e administrar
 
 - [Configurar tokens e permissões por tópico](devops.md#credenciais)
+- [Cadastrar tópicos e controlar permissões](devops.md#administrar-tópicos)
+- [Atualizar uma instalação existente](devops.md#atualizar-uma-instalação-existente)
 - [Vincular, aprovar, testar e revogar aparelhos](devops.md#terminal-privado)
 - [Enviar mensagens por HTTPS e interpretar as respostas](devops.md#publicar-mensagens)
 

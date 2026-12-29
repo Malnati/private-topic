@@ -1,9 +1,8 @@
+import { initializeTopics, manageTopics, publicationPolicy } from "./topics.js";
 import { DurableObject } from "cloudflare:workers";
 import {
   check,
   Refusal,
-  MESSAGE_TTL_SECONDS,
-  topics,
   id,
   token,
   digest,
@@ -16,7 +15,6 @@ import {
 
 const now = () => Math.floor(Date.now() / 1000);
 const ok = { ok: true };
-const once = (topic) => topic === "security" || topic === "recovery";
 const liveTables = ["invite", "challenge", "copies", "receipt", "deletion"];
 
 export class Mailbox extends DurableObject {
@@ -35,7 +33,7 @@ export class Mailbox extends DurableObject {
       );
       CREATE TABLE IF NOT EXISTS copies (
         id TEXT, device TEXT REFERENCES devices(id) ON DELETE CASCADE,
-        topic TEXT, created INTEGER, expires INTEGER, envelope TEXT,
+        topic TEXT, created INTEGER, expires INTEGER, envelope TEXT, once INTEGER NOT NULL,
         PRIMARY KEY(id,device)
       );
       CREATE INDEX IF NOT EXISTS by_device ON copies(device,created);
@@ -49,6 +47,7 @@ export class Mailbox extends DurableObject {
         FOREIGN KEY(id,device) REFERENCES copies(id,device) ON DELETE CASCADE
       );
     `);
+    ctx.storage.transactionSync(() => initializeTopics(this.sql));
   }
 
   rows(query, ...values) {
@@ -86,17 +85,24 @@ export class Mailbox extends DurableObject {
     if (Number.isFinite(next)) await this.schedule(next);
   }
 
-  async run(scope, action, data) {
+  async run(scope, action, data, publisher) {
     // Serialize verification and consumption, including across Web Crypto awaits.
     // Network calls to push providers run outside the critical section.
     const result = await this.ctx.blockConcurrencyWhile(async () => {
       try {
+        if (scope === "admin" && action.startsWith("topics/")) {
+          const body = this.ctx.storage.transactionSync(() =>
+            manageTopics(this.sql, action, data),
+          );
+          return { body, status: action === "topics/create" ? 201 : 200 };
+        }
         if (scope === "publish" || (scope === "admin" && action === "test")) {
           const test = scope === "admin";
           const delivery = await this.store(
-            test ? "security" : action,
+            test ? "private" : action,
             data,
             test,
+            publisher,
           );
           return { ...delivery, status: 201 };
         }
@@ -115,7 +121,9 @@ export class Mailbox extends DurableObject {
         return {
           body: {
             error:
-              status === 409 ? "Nenhum aparelho ativo." : "Operação recusada.",
+              status === 409 && scope === "publish"
+                ? "Nenhum aparelho ativo. Aprove um aparelho antes de publicar."
+                : "Operação recusada.",
           },
           status,
         };
@@ -123,18 +131,22 @@ export class Mailbox extends DurableObject {
     });
     if (result.targets?.length && this.env.VAPID_KEYS) {
       this.ctx.waitUntil(
-        Promise.allSettled(result.targets.map((row) => this.notify(row))),
+        Promise.allSettled(
+          result.targets.map((row) => this.notify(row, result.body.expires)),
+        ),
       );
     }
     return { body: result.body, status: result.status };
   }
 
-  async notify(row) {
+  async notify(row, expires) {
+    const ttl = Math.min(60, expires - now());
+    if (ttl <= 0) return;
     const vapid = {
       ...JSON.parse(this.env.VAPID_KEYS),
       subject: this.env.VAPID_SUBJECT,
     };
-    const status = await push(JSON.parse(row.subscription), vapid);
+    const status = await push(JSON.parse(row.subscription), vapid, ttl);
     if (status === 404 || status === 410) {
       this.sql.exec(
         "UPDATE devices SET subscription=NULL, endpoint=NULL WHERE id=? AND subscription=?",
@@ -195,7 +207,10 @@ export class Mailbox extends DurableObject {
     }
   }
 
-  async store(topic, data, test) {
+  async store(topic, data, test, publisher) {
+    const policy = test
+      ? { ttlSeconds: 120, once: 1 }
+      : publicationPolicy(this.sql, topic, publisher);
     const devices = test
       ? [this.device(data.device)]
       : this.rows(
@@ -215,7 +230,7 @@ export class Mailbox extends DurableObject {
       devices.map((d) => envelope(d.spki, text)),
     );
     const created = now();
-    const expires = created + MESSAGE_TTL_SECONDS;
+    const expires = created + policy.ttlSeconds;
     await this.schedule(expires);
     this.ctx.storage.transactionSync(() => {
       if (test) {
@@ -233,13 +248,14 @@ export class Mailbox extends DurableObject {
       }
       devices.forEach((d, i) =>
         this.sql.exec(
-          "INSERT INTO copies VALUES(?,?,?,?,?,?)",
+          "INSERT INTO copies(id,device,topic,created,expires,envelope,once) VALUES(?,?,?,?,?,?,?)",
           mid,
           d.id,
           topic,
           created,
           expires,
           JSON.stringify(copies[i]),
+          policy.once,
         ),
       );
     });
@@ -260,17 +276,23 @@ export class Mailbox extends DurableObject {
         );
         if (!row || (row.pending && row.pending <= now()))
           return { missing: true };
-        const state = row.pending
-          ? { approved: false, proof: row.proof }
-          : {
-              approved: true,
-              topics: [...topics],
-              items: this.rows(
-                "SELECT id,topic,created FROM copies WHERE device=? AND expires>? ORDER BY created DESC,rowid DESC",
-                device,
-                now(),
-              ).map((item) => ({ ...item, once: once(item.topic) })),
-            };
+        const state = { approved: !row.pending };
+        if (row.pending) state.proof = row.proof;
+        else {
+          const active = this.rows(
+            "SELECT name FROM topics WHERE enabled=1 ORDER BY name",
+          ).map((row) => row.name);
+          const items = this.rows(
+            "SELECT id,topic,created,once FROM copies WHERE device=? AND expires>? ORDER BY created DESC,rowid DESC",
+            device,
+            now(),
+          ).map((item) => ({ ...item, once: !!item.once }));
+          // Keep valid copies from disabled and legacy topics reachable.
+          state.topics = [
+            ...new Set([...active, ...items.map((item) => item.topic)]),
+          ];
+          state.items = items;
+        }
         return { envelope: await envelope(row.spki, JSON.stringify(state)) };
       }
       case "confirm":
@@ -431,7 +453,7 @@ export class Mailbox extends DurableObject {
       device,
     );
     let deletion = null;
-    if (once(copy.topic)) {
+    if (copy.once) {
       this.sql.exec("DELETE FROM copies WHERE id=?", copy.id);
     } else {
       deletion = token();
