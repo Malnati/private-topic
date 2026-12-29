@@ -2,7 +2,7 @@
 
 # Receber mensagens na Caixa Privada
 
-Peça ao operador o endereço HTTPS da sua caixa. Você vai precisar de internet, de um aparelho com bloqueio de tela e de alguns minutos para confirmar o cadastro com o operador.
+Abra a [Caixa Privada](https://private-subscriber.aneety.com) e confira o endereço com o operador. Você vai precisar de internet, de um aparelho com bloqueio de tela e de alguns minutos para confirmar o cadastro com o operador.
 
 ## Vincular o aparelho
 
@@ -27,11 +27,11 @@ Se os identificadores forem diferentes, interrompa a vinculação. Mantenha o QR
 
 Após a aprovação, peça uma entrega de teste. Abra a caixa, toque na mensagem e confirme sua identidade. O operador recebe a confirmação no terminal quando você abre o teste.
 
-| Tópico padrão | Prazo para abrir | O que acontece ao abrir |
+| Tópico | Prazo para abrir | O que acontece ao abrir |
 | --- | --- | --- |
 | `recovery` | 2 minutos | A primeira abertura consome a entrega em toda a caixa. |
 | `security` | 5 minutos, ou 2 para o teste | A entrega também é de leitura única. O teste vai apenas para o aparelho escolhido. |
-| `application`, `deploy` e `grafana` | 24 horas por padrão | Você pode reabrir até o vencimento ou excluir a cópia do seu aparelho. |
+| `application`, `deploy` e `grafana` | 24 horas | Você pode reabrir até o vencimento ou excluir a cópia do seu aparelho. |
 
 Para entregas de **leitura única**, espere até poder ler sem interrupções. Se a conexão cair durante a abertura, a entrega pode já ter sido consumida.
 

@@ -20,7 +20,7 @@
       <text x="92" y="68" font-size="17" font-weight="bold" letter-spacing="3">CAIXA PRIVADA</text>
     </g>
     <text x="62" y="152" fill="#f2fffa" font-size="78" font-weight="bold" letter-spacing="-3">Private Topic</text>
-    <text x="66" y="211" fill="#c5e6e2" font-size="27">Servidor de mensagens por tópico</text>
+    <text x="66" y="211" fill="#c5e6e2" font-size="27">Cloudflare Workers · Durable Objects</text>
   </g>
   <g stroke="#6ae1c5" fill="none" stroke-width="2.5">
     <path d="M695 66h40c37 0 22 57 60 57h33M675 138h153M695 210h40c37 0 22-57 60-57h33M970 138h87" stroke-dasharray="5 7" stroke-linecap="round"/>

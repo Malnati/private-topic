@@ -2,25 +2,27 @@
 
 # Documentação da Caixa Privada
 
-Para receber mensagens no Private Subscriber, siga o [guia do usuário](uso.md). Para instalar o servidor ou administrar a caixa pelo terminal, consulte o [guia de DevOps](devops.md).
+O [Private Subscriber](https://private-subscriber.aneety.com) é o aplicativo de leitura. O Private Topic recebe publicações, administra os aparelhos e processa as entregas.
 
 ## Usar o aplicativo
 
 - [Instalar o aplicativo e vincular o aparelho](uso.md#vincular-o-aparelho)
 - [Ler, copiar e excluir mensagens](uso.md#abrir-uma-mensagem)
-- [Resolver problemas com avisos, câmera ou convites](uso.md#avisos-e-problemas-frequentes)
-- [Solicitar a revogação de um aparelho perdido ou substituído](uso.md#trocar-ou-perder-o-aparelho)
+- [Resolver problemas com os avisos](uso.md#avisos-e-problemas-frequentes)
+- [Trocar ou perder o aparelho](uso.md#trocar-ou-perder-o-aparelho)
 
-## Implantar o servidor
+## Publicar e administrar
 
-1. [Instalar as dependências e configurar o ambiente](devops.md#instalação)
-2. [Separar os dados persistentes das entregas temporárias](devops.md#armazenamento)
-3. [Configurar o serviço systemd](devops.md#configurar-o-serviço-systemd)
-4. [Publicar o aplicativo e a API](devops.md#publicar-o-aplicativo-e-a-api) com o [exemplo do Caddy](devops.md#exemplo-de-configuração-do-caddy)
-5. [Validar a publicação](devops.md#validar-a-publicação)
+- [Configurar tokens e permissões por tópico](devops.md#credenciais)
+- [Vincular, aprovar, testar e revogar aparelhos](devops.md#terminal-privado)
+- [Enviar mensagens por HTTPS e interpretar as respostas](devops.md#publicar-mensagens)
 
-## Administrar a caixa
+## Implantar no Cloudflare Workers
 
-- [Aprovar ou revogar aparelhos, enviar mensagens e confirmar a leitura de um teste](devops.md#terminal-privado)
-- [Configurar tópicos e avisos via Web Push](devops.md#tópicos-e-avisos)
-- [Diagnosticar falhas, fazer backup e atualizar o serviço](devops.md#manutenção)
+1. [Preparar o ambiente e executar os testes](devops.md#preparação)
+2. [Publicar o Worker e criar o Durable Object com SQLite](devops.md#worker-e-durable-object)
+3. [Configurar o Web Push direto com VAPID](devops.md#web-push)
+4. [Conectar o Private Subscriber pelo Service Binding](devops.md#conectar-o-leitor)
+5. [Verificar a publicação](devops.md#verificação)
+
+Consulte também [armazenamento e expiração](devops.md#armazenamento) e [limites do plano gratuito](devops.md#limites-do-plano-gratuito).

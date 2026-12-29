@@ -1,0 +1,26 @@
+{
+  "name": "private-topic",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "node --test tests/worker.test.js",
+    "deploy": "wrangler deploy",
+    "test:pwa": "node --test tests/pwa.test.js"
+  },
+  "dependencies": {
+    "@block65/webcrypto-web-push": "2.0.0",
+    "@simplewebauthn/server": "14.2.1",
+    "qrcode-terminal": "0.12.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261217.1",
+    "playwright-core": "1.66.1",
+    "prettier": "3.10.3",
+    "wrangler": "4.177.0"
+  }
+}
