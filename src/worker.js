@@ -178,6 +178,41 @@ async function handle(request, env, internal) {
 
 // Only the subscriber's Service Binding can enter the reader protocol.
 export class Reader extends WorkerEntrypoint {
+  // RPC only. Neither operation is in the HTTP reader allowlist.
+  async identity(origin, device, session) {
+    if (
+      !origin ||
+      origin !== this.env.READER_ORIGIN ||
+      !/^[a-f0-9]{32}$/.test(device)
+    )
+      return { status: 403 };
+    return this.env.MAILBOX.getByName(origin).run("vault", "identity", {
+      device,
+      session,
+    });
+  }
+
+  async connectApp(request, identity) {
+    try {
+      const origin = request.headers.get("Origin");
+      check(origin && origin === this.env.READER_ORIGIN);
+      const { device, code, spki } = await body(request, false);
+      const data =
+        device === undefined ? { code, spki, identity } : { device, identity };
+      const result = await this.env.MAILBOX.getByName(origin).run(
+        "vault",
+        "connect",
+        data,
+      );
+      return json(result.body, result.status);
+    } catch (error) {
+      return json(
+        { error: "Operação recusada." },
+        error instanceof Refusal ? error.status : 500,
+      );
+    }
+  }
+
   fetch(request) {
     return handle(request, this.env, true);
   }

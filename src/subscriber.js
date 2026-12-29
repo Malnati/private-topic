@@ -24,6 +24,36 @@ function readers(env) {
   return services;
 }
 
+// This exchange is the only path between Reader bindings. Neither the
+// source bearer nor client-supplied identity fields may reach the target.
+async function connect(request, source, target) {
+  const origin = request.headers.get("Origin");
+  if (
+    !source ||
+    source === target ||
+    request.method !== "POST" ||
+    new URL(request.url).search ||
+    origin !== new URL(request.url).origin
+  )
+    return new Response(null, { status: 403 });
+  const grant = await source.identity(
+    origin,
+    request.headers.get("X-Private-Device"),
+    request.headers.get("X-Private-Session"),
+  );
+  if (grant.status !== 200) return new Response(null, { status: grant.status });
+  const clean = new Request(request.url, {
+    method: "POST",
+    headers: {
+      Origin: origin,
+      "Content-Type": request.headers.get("Content-Type") ?? "",
+    },
+    body: request.body,
+    duplex: "half",
+  });
+  return target.connectApp(clean, grant.body);
+}
+
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
@@ -33,6 +63,18 @@ export default {
     const selected = request.headers.get(header) ?? server;
     const service = services.get(selected);
     if (!service) return new Response(null, { status: 403 });
+    if (path === "/vault/connect")
+      return connect(
+        request,
+        services.get(request.headers.get("X-Private-Source")),
+        service,
+      ).catch(
+        () =>
+          new Response(null, {
+            status: 503,
+            headers: { "Cache-Control": "no-store" },
+          }),
+      );
     const response = await service.fetch(request);
     if (path !== "/reader.json" || !response.ok) return response;
     const config = new Response(response.body, response);

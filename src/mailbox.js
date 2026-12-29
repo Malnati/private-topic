@@ -6,6 +6,7 @@ import {
   id,
   token,
   digest,
+  deviceId,
   envelope,
   begin,
   verify,
@@ -286,9 +287,21 @@ export class Mailbox extends DurableObject {
 
   // One bearer per device. Only a digest is retained, and reading never
   // extends the absolute lifetime. Rotation invalidates unfinished actions.
-  async issueSession(device) {
+  async issueSession(device, { deadline = Infinity, spki, enrollment } = {}) {
     const session = token();
-    const expires = now() + sessionSeconds;
+    const expires = Math.min(now() + sessionSeconds, deadline);
+    check(expires > now(), 401);
+    const grant = { session, expiresIn: expires - now() };
+    const reply = spki
+      ? { envelope: await envelope(spki, JSON.stringify({ device, ...grant })) }
+      : grant;
+    // Seal before consuming the invite or storing the new encryption key.
+    check(expires > now(), 401);
+    if (enrollment) {
+      check(enrollment.invite.expires > now());
+      await this.register(spki, enrollment.proof);
+      this.sql.exec("DELETE FROM invite");
+    }
     await this.schedule(expires);
     this.sql.exec(
       "INSERT OR REPLACE INTO access_session(device,hash,expires) VALUES(?,?,?)",
@@ -296,7 +309,7 @@ export class Mailbox extends DurableObject {
       await digest(session),
       expires,
     );
-    return { session, expiresIn: sessionSeconds };
+    return reply;
   }
 
   async requireSession(device, session) {
@@ -305,16 +318,14 @@ export class Mailbox extends DurableObject {
       401,
     );
     const hash = await digest(session);
-    check(
-      this.first(
-        "SELECT device FROM access_session WHERE device=? AND hash=? AND expires>?",
-        device,
-        hash,
-        now(),
-      ),
-      401,
+    const row = this.first(
+      "SELECT expires FROM access_session WHERE device=? AND hash=? AND expires>?",
+      device,
+      hash,
+      now(),
     );
-    return hash;
+    check(row, 401);
+    return { hash, expires: row.expires };
   }
 
   unlockDevice(device) {
@@ -327,6 +338,68 @@ export class Mailbox extends DurableObject {
     return row;
   }
 
+  async invitation(data) {
+    check(typeof data.code === "string" && typeof data.spki === "string");
+    const grant = this.first(
+      "SELECT expires FROM invite WHERE hash=? AND expires>?",
+      await digest(data.code),
+      now(),
+    );
+    check(grant);
+    check(this.first("SELECT count(*) AS n FROM devices").n < 12);
+    return grant;
+  }
+
+  async register(spki, proof) {
+    check(this.first("SELECT count(*) AS n FROM devices").n < 12);
+    const pending = now() + 300;
+    await this.schedule(pending);
+    this.sql.exec(
+      "INSERT INTO devices(id,spki,credential,verifier,counter,pending,proof) VALUES(?,?,?,?,?,?,?)",
+      proof.device,
+      spki,
+      proof.credential,
+      proof.key,
+      proof.counter,
+      pending,
+      token(),
+    );
+  }
+
+  // The gateway supplies the verified public credential via private RPC.
+  // A successful exchange never replaces an existing device's passkey.
+  async connect({ device, code, spki, identity }) {
+    const { credential, key, counter, expires } = identity;
+    check(credential && key && Number.isSafeInteger(counter) && counter >= 0);
+    check(Number.isSafeInteger(expires) && expires > now(), 401);
+    if (device !== undefined) {
+      check(typeof device === "string" && /^[a-f0-9]{32}$/.test(device));
+      const row = this.unlockDevice(device);
+      check(row.credential === credential && row.verifier === key, 409);
+      this.sql.exec(
+        "UPDATE devices SET counter=max(counter,?) WHERE id=?",
+        counter,
+        device,
+      );
+      return this.issueSession(device, { deadline: expires, spki: row.spki });
+    }
+    const invite = await this.invitation({ code, spki });
+    check(
+      !this.first(
+        "SELECT id FROM devices WHERE credential=? OR spki=?",
+        credential,
+        spki,
+      ),
+      409,
+    );
+    const linked = await deviceId(credential, spki);
+    return this.issueSession(linked, {
+      deadline: expires,
+      spki,
+      enrollment: { invite, proof: { ...identity, device: linked } },
+    });
+  }
+
   async reader(action, data) {
     const { device, id } = data;
     if (
@@ -336,6 +409,13 @@ export class Mailbox extends DurableObject {
     )
       await this.requireSession(device, data.session);
     switch (action) {
+      case "identity": {
+        const { expires } = await this.requireSession(device, data.session);
+        const { credential, verifier, counter } = this.device(device);
+        return { credential, key: verifier, counter, expires };
+      }
+      case "connect":
+        return this.connect(data);
       case "logout":
         this.sql.exec("DELETE FROM access_session WHERE device=?", device);
         return ok;
@@ -422,23 +502,15 @@ export class Mailbox extends DurableObject {
     let key, credential;
     const params = { action };
     if (pairing) {
-      check(typeof data.code === "string" && typeof data.spki === "string");
-      const grant = this.first(
-        "SELECT expires FROM invite WHERE hash=? AND expires>?",
-        await digest(data.code),
-        now(),
-      );
-      check(grant);
-      check(this.first("SELECT count(*) AS n FROM devices").n < 12);
+      const grant = await this.invitation(data);
       params.spki = key = data.spki;
       expires = Math.min(expires, grant.expires);
     } else {
       check(["unlock", "read", "subscribe", "unsubscribe"].includes(action));
       if (action !== "unlock" && data.session !== undefined)
-        params.sessionHash = await this.requireSession(
-          data.device,
-          data.session,
-        );
+        params.sessionHash = (
+          await this.requireSession(data.device, data.session)
+        ).hash;
       const row =
         action === "unlock"
           ? this.unlockDevice(data.device)
@@ -496,26 +568,14 @@ export class Mailbox extends DurableObject {
           : this.device(params.device);
     if (params.sessionHash) {
       const active = await this.requireSession(params.device, session);
-      check(active === params.sessionHash, 401);
+      check(active.hash === params.sessionHash, 401);
       check(row.expires > now());
       return this.completeAction(d, params);
     }
     const proof = await verify(this.env.READER_ORIGIN, params, response, d);
     check(row.expires > now());
     if (!d) {
-      check(this.first("SELECT count(*) AS n FROM devices").n < 12);
-      const pending = now() + 300;
-      await this.schedule(pending);
-      this.sql.exec(
-        "INSERT INTO devices(id,spki,credential,verifier,counter,pending,proof) VALUES(?,?,?,?,?,?,?)",
-        proof.device,
-        params.spki,
-        proof.credential,
-        proof.key,
-        proof.counter,
-        pending,
-        token(),
-      );
+      await this.register(params.spki, proof);
       return {
         device: proof.device,
         ...(await this.issueSession(proof.device)),

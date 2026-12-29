@@ -84,6 +84,13 @@ export async function begin(origin, spki, credential) {
   return { challenge, reply: { id: token(), options: publicOptions, sealed } };
 }
 
+export async function deviceId(credential, spki) {
+  const fingerprint = await digest(
+    base64(Buffer.from(credential, "base64url")) + "." + spki,
+  );
+  return fingerprint.slice(0, 32);
+}
+
 export async function verify(origin, params, response, device) {
   const client = JSON.parse(
     Buffer.from(response.response.clientDataJSON, "base64url"),
@@ -104,11 +111,9 @@ export async function verify(origin, params, response, device) {
     check(result.verified);
     const { id, publicKey, counter } = result.registrationInfo.credential;
     check(id === response.id);
-    const fingerprint = await digest(
-      base64(Buffer.from(id, "base64url")) + "." + params.spki,
-    );
+
     return {
-      device: fingerprint.slice(0, 32),
+      device: await deviceId(id, params.spki),
       credential: id,
       key: base64(publicKey),
       counter,

@@ -13,7 +13,13 @@ function gateway(overrides = {}) {
   const service = (handler) => ({
     fetch: (url, init) => handler.fetch(new Request(url, init), env),
   });
-  return { api: service(worker), vault: service(reader), run, getByName };
+  return {
+    api: service(worker),
+    vault: service(reader),
+    reader,
+    run,
+    getByName,
+  };
 }
 
 const header = "X-Private-Topic-Server";
@@ -398,4 +404,134 @@ test("the reader passes a session only to the internal mailbox after validating 
     );
   }
   assert.equal(run.mock.callCount(), 1);
+});
+
+test("only the gateway can attest a source session and a target never receives its token or client identity", async () => {
+  const first = gateway(),
+    second = gateway();
+  const extra = "https://extra.example";
+  const env = {
+    READER: first.reader,
+    READER_TWO: second.reader,
+    TOPIC_PROVIDERS: { [extra]: "READER_TWO" },
+  };
+  const session = "a".repeat(43),
+    device = "1".repeat(32),
+    target = "2".repeat(32);
+  const identity = {
+    credential: "YQ",
+    key: "AQI=",
+    counter: 1,
+    expires: 1800000100,
+  };
+  first.run.mock.mockImplementation(() => ({ status: 200, body: identity }));
+  const send = (headers = {}, path = "connect") =>
+    subscriber.fetch(
+      new Request(origin + "/vault/" + path, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          Origin: origin,
+          [header]: extra,
+          "X-Private-Source": server,
+          "X-Private-Device": device,
+          "X-Private-Session": session,
+          ...headers,
+        },
+        body: JSON.stringify({
+          device: target,
+          identity: { key: "fake" },
+          session: "fake",
+        }),
+      }),
+      env,
+    );
+  assert.equal((await send()).status, 200);
+  assert.deepEqual(first.run.mock.calls[0].arguments.slice(0, 3), [
+    "vault",
+    "identity",
+    { device, session },
+  ]);
+  assert.deepEqual(second.run.mock.calls[0].arguments.slice(0, 3), [
+    "vault",
+    "connect",
+    { device: target, identity },
+  ]);
+  for (const headers of [
+    { "X-Private-Source": extra },
+    { "X-Private-Source": "https://bad.example" },
+    { Origin: "https://bad.example" },
+  ])
+    assert.equal((await send(headers)).status, 403);
+  first.run.mock.mockImplementation(() => ({ status: 401, body: {} }));
+  assert.equal((await send()).status, 401);
+  assert.equal((await send({}, "identity")).status, 404);
+  assert.equal(
+    (await post(second.vault, "/vault/connect", { device: target, identity }))
+      .status,
+    404,
+  );
+  assert.equal(second.run.mock.callCount(), 1);
+});
+
+test("private app RPCs reject foreign origins, malformed identities and invalid bodies before dispatch", async () => {
+  const { reader, run } = gateway();
+  const device = "a".repeat(32);
+  for (const [from, id] of [
+    [origin, "bad"],
+    ["https://other.example", device],
+  ]) {
+    assert.equal((await reader.identity(from, id, "s".repeat(43))).status, 403);
+  }
+  const connect = (from, body, contentType = "application/json") =>
+    reader.connectApp(
+      new Request(origin + "/vault/connect", {
+        method: "POST",
+        headers: { Origin: from, "Content-Type": contentType },
+        body,
+      }),
+      {},
+    );
+  assert.equal((await connect("https://wrong.example", "{}")).status, 403);
+  assert.equal((await connect(origin, "{")).status, 400);
+  assert.equal((await connect(origin, "{}", "text/plain")).status, 415);
+  assert.equal((await connect(origin, "a".repeat(17000))).status, 413);
+  assert.equal(run.mock.callCount(), 0);
+});
+
+test("the gateway does not expose a service exception or fall back to a different reader", async () => {
+  const extra = "https://extra.example";
+  const offline = mock.fn(async () => {
+    throw Error("unavailable");
+  });
+  for (const failed of ["identity", "connectApp"]) {
+    const first = gateway(),
+      second = gateway();
+    const env = {
+      READER: first.reader,
+      READER_TWO: second.reader,
+      TOPIC_PROVIDERS: { [extra]: "READER_TWO" },
+    };
+    if (failed === "identity") first.reader.identity = offline;
+    else second.reader.connectApp = offline;
+    const response = await subscriber.fetch(
+      new Request(origin + "/vault/connect", {
+        method: "POST",
+        headers: {
+          Origin: origin,
+          [header]: extra,
+          "X-Private-Source": server,
+          "X-Private-Device": "a".repeat(32),
+          "X-Private-Session": "s".repeat(43),
+          "Content-Type": "application/json",
+        },
+        body: "{}",
+      }),
+      env,
+    );
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get("Cache-Control"), "no-store");
+    assert.equal(await response.text(), "");
+    assert.equal(second.run.mock.callCount(), 0);
+  }
 });

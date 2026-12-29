@@ -26,6 +26,12 @@ async function installed(page) {
       desc.name === "camera"
         ? Object.assign(new EventTarget(), { state: "granted" })
         : query(desc);
+    const create = navigator.credentials.create.bind(navigator.credentials);
+    window.passkeyCreations = 0;
+    navigator.credentials.create = (opts) => {
+      window.passkeyCreations++;
+      return create(opts);
+    };
     const get = navigator.credentials.get.bind(navigator.credentials);
     window.passkeyPrompts = 0;
     navigator.credentials.get = (opts) => {
@@ -399,9 +405,10 @@ test("one installed reader pairs by QR with two independent local workers", asyn
     );
   }
   assert.equal(await page.evaluate(() => window.passkeyPrompts), 0);
+  assert.equal(await page.evaluate(() => window.passkeyCreations), 1);
   await page.reload();
-  await page.locator("[data-unlock]").click();
   await page.getByText("2 mensagens", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.passkeyCreations), 0);
   assert.equal(await page.locator("#provider-list button").count(), 2);
   for (const address of [firstServer, secondServer]) {
     await group(address).locator("button").click();
@@ -414,7 +421,7 @@ test("one installed reader pairs by QR with two independent local workers", asyn
   await page
     .getByText("Nenhuma mensagem disponível", { exact: true })
     .waitFor();
-  assert.equal(await page.evaluate(() => window.passkeyPrompts), 2);
+  assert.equal(await page.evaluate(() => window.passkeyPrompts), 1);
   await scan(secondServer);
   await page.locator("#providers").waitFor();
   assert.equal(await page.locator("#provider-list button").count(), 2);
@@ -422,10 +429,19 @@ test("one installed reader pairs by QR with two independent local workers", asyn
   await page.getByText("QR Code inválido.", { exact: false }).waitFor();
   await page.click("#cancel-scan");
   assert.equal(await page.locator("#provider-list button").count(), 2);
+  // The original Provider can go away. The second still verifies the
+  // same credential for the next app launch, with its own encryption key.
+  await scan(firstServer);
+  await page
+    .locator("#identity-provider")
+    .filter({ hasText: firstServer })
+    .waitFor();
   page.once("dialog", (dialog) => dialog.accept());
   await page.click("#forget");
   await page.getByText("Chave local apagada.", { exact: false }).waitFor();
   await page.reload();
-  await group(firstServer).locator("h3").waitFor();
-  assert.equal(await group(secondServer).count(), 0);
+  await group(secondServer).locator("h3").waitFor();
+  assert.equal(await group(firstServer).count(), 0);
+  assert.equal(await page.evaluate(() => window.passkeyPrompts), 1);
+  assert.equal(await page.evaluate(() => window.passkeyCreations), 0);
 });
