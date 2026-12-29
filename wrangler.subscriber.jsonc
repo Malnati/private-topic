@@ -6,6 +6,7 @@
   "workers_dev": false,
   "preview_urls": false,
   "keep_vars": true,
+  "vars": { "TOPIC_PROVIDERS": {} },
   "services": [
     { "binding": "READER", "service": "private-topic", "entrypoint": "Reader" },
   ],

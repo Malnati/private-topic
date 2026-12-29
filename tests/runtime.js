@@ -35,6 +35,7 @@ const publicKey = Buffer.concat([
 
 export async function runtime({
   persist,
+  secondServer,
   readerOrigin = origin,
   registry = publishers,
 } = {}) {
@@ -48,40 +49,53 @@ export async function runtime({
     external: ["cloudflare:*", "node:*"],
   });
   const common = { modules: true, compatibilityDate: "2026-09-01" };
+  const topic = (name) => ({
+    ...common,
+    name,
+    script: outputFiles[0].text,
+    compatibilityFlags: ["nodejs_compat"],
+    durableObjects: {
+      MAILBOX: { className: "Mailbox", useSQLite: true },
+    },
+    bindings: {
+      READER_ORIGIN: readerOrigin,
+      ADMIN_TOKEN: admin,
+      PUBLISHERS: JSON.stringify(registry),
+      VAPID_SUBJECT: "https://private-topic.aneety.com",
+      VAPID_KEYS: JSON.stringify({ publicKey, privateKey: d }),
+    },
+    outboundService: async (req) => {
+      notifications.push({
+        endpoint: req.url,
+        headers: req.headers,
+        body: await req.arrayBuffer(),
+      });
+      return new Response(null, { status: 201 });
+    },
+  });
   const mf = new Miniflare(
     convertV4MiniflareOptions({
       resourcePersistencePath: persist,
       cf: false,
       workers: [
-        {
-          ...common,
-          name: "private-topic",
-          script: outputFiles[0].text,
-          compatibilityFlags: ["nodejs_compat"],
-          durableObjects: {
-            MAILBOX: { className: "Mailbox", useSQLite: true },
-          },
-          bindings: {
-            READER_ORIGIN: readerOrigin,
-            ADMIN_TOKEN: admin,
-            PUBLISHERS: JSON.stringify(registry),
-            VAPID_SUBJECT: "https://private-topic.aneety.com",
-            VAPID_KEYS: JSON.stringify({ publicKey, privateKey: d }),
-          },
-          outboundService: async (req) => {
-            notifications.push({
-              endpoint: req.url,
-              headers: req.headers,
-              body: await req.arrayBuffer(),
-            });
-            return new Response(null, { status: 201 });
-          },
-        },
+        topic("private-topic"),
+        ...(secondServer ? [topic("private-topic-second")] : []),
         {
           ...common,
           name: "private-subscriber",
           scriptPath: "src/subscriber.js",
+          bindings: secondServer
+            ? { TOPIC_PROVIDERS: { [secondServer]: "READER_SECOND" } }
+            : {},
           serviceBindings: {
+            ...(secondServer
+              ? {
+                  READER_SECOND: {
+                    name: "private-topic-second",
+                    entrypoint: "Reader",
+                  },
+                }
+              : {}),
             READER: { name: "private-topic", entrypoint: "Reader" },
           },
         },
@@ -90,7 +104,10 @@ export async function runtime({
   );
   const api = await mf.getWorker("private-topic");
   const pwa = await mf.getWorker("private-subscriber");
-  return { mf, api, pwa };
+  const second = secondServer
+    ? await mf.getWorker("private-topic-second")
+    : undefined;
+  return { mf, api, pwa, second };
 }
 
 export function post(service, path, data, token, from = origin) {

@@ -287,3 +287,83 @@ for (const [action, valid, invalid] of [
     },
   );
 }
+
+const secondServer = "https://segundo.example.org";
+function providers() {
+  const primary = mock.fn(() => Response.json({ source: 1 }));
+  const secondary = mock.fn(() => Response.json({ source: 2 }));
+  const env = {
+    READER: { fetch: primary },
+    READER_SECOND: { fetch: secondary },
+    TOPIC_PROVIDERS: { [secondServer]: "READER_SECOND" },
+  };
+  const request = (path, selected) =>
+    subscriber.fetch(
+      new Request(origin + path, {
+        headers: selected ? { [header]: selected } : {},
+      }),
+      env,
+    );
+  return { env, primary, secondary, request };
+}
+
+test("discovery lists configured readers and preserves the default for installed clients", async () => {
+  const { request, primary, secondary } = providers();
+  const config = await request("/reader.json");
+  assert.equal(config.headers.get(header), server);
+  assert.equal(config.headers.get(header + "s"), server + "," + secondServer);
+  assert.equal(primary.mock.callCount(), 1);
+  assert.equal(secondary.mock.callCount(), 0);
+});
+
+for (const path of [
+  "/vault/status",
+  "/vault/pair",
+  "/vault/verify",
+  "/vault/read",
+  "/vault/delete",
+  "/vault/ack",
+]) {
+  test("routes only to the designated service for " + path, async () => {
+    const { request, primary, secondary } = providers();
+    assert.deepEqual(await (await request(path, secondServer)).json(), {
+      source: 2,
+    });
+    assert.equal(primary.mock.callCount(), 0);
+    assert.equal(secondary.mock.calls[0].arguments[0].url, origin + path);
+    for (const address of [
+      secondServer + "/",
+      secondServer + ".invalid",
+      server + ", " + secondServer,
+    ])
+      assert.equal((await request(path, address)).status, 403);
+    assert.equal(secondary.mock.callCount(), 1);
+    assert.equal(primary.mock.callCount(), 0);
+  });
+}
+
+for (const [address, binding] of [
+  [secondServer, "READER"],
+  [secondServer, "READER_MISSING"],
+  [secondServer, "__proto__"],
+  ["http://second.example.org", "READER_SECOND"],
+  [secondServer + "/path", "READER_SECOND"],
+  ["https://a@second.example.org", "READER_SECOND"],
+]) {
+  test("omits invalid provider " + address + " " + binding, async () => {
+    const { env, request, secondary } = providers();
+    env.TOPIC_PROVIDERS = { [address]: binding };
+    const config = await request("/reader.json");
+    assert.equal(config.headers.get(header + "s"), server);
+    assert.equal((await request("/vault/status", address)).status, 403);
+    assert.equal(secondary.mock.callCount(), 0);
+  });
+}
+for (const status of [403, 503]) {
+  test("never falls back to another reader on HTTP " + status, async () => {
+    const { request, primary, secondary } = providers();
+    secondary.mock.mockImplementation(() => new Response(null, { status }));
+    assert.equal((await request("/vault/status", secondServer)).status, status);
+    assert.equal(primary.mock.callCount(), 0);
+  });
+}

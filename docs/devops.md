@@ -222,6 +222,31 @@ O [adaptador](../src/subscriber.js) roda no Worker `private-subscriber`. A [conf
 
 O contrato de `/vault/status` mantém `topics` como lista de nomes e `items[].once` como booleano. A caixa inclui tópicos ativos e nomes com entregas válidas para aquele aparelho, mesmo que desativados. Nenhuma permissão é enviada ao leitor. Na resposta cifrada, `items[].expires` e `items[].created` são instantes Unix em segundos. O leitor exibe a diferença entre eles como validade original da entrega. Se o servidor não informar o vencimento, o leitor indica somente o modo de leitura.
 
+### Autorizar outros Providers
+
+A instalação inicial usa somente `READER`. Para adicionar um servidor sem alterar os vínculos existentes, mantenha o binding original e o domínio do PWA. O Worker adicional precisa expor a entrada `Reader`, ter uma caixa independente e usar o mesmo `READER_ORIGIN` para o WebAuthn.
+
+Em `wrangler.subscriber.jsonc`, acrescente o binding e associe a origem HTTPS canônica ao nome do binding em `vars.TOPIC_PROVIDERS`. Este exemplo considera um segundo Worker fictício já implantado na mesma conta.
+
+```json
+{
+  "vars": {
+    "TOPIC_PROVIDERS": { "https://avisos.example.org": "READER_AVISOS" }
+  },
+  "services": [
+    { "binding": "READER", "service": "private-topic", "entrypoint": "Reader" },
+    { "binding": "READER_AVISOS", "service": "avisos", "entrypoint": "Reader" }
+  ]
+}
+```
+
+1. Use um binding diferente por servidor, com prefixo `READER_` e letras maiúsculas, números ou sublinhados. Use a origem HTTPS sem barra final, caminho, consulta ou credenciais. Mantenha o domínio de cada servidor associado à mesma caixa.
+2. Com o checkout do PWA em `../private-subscriber`, execute `node scripts/prepare-subscriber.js` e `npm run --silent deploy -- --config wrangler.subscriber.jsonc --dry-run`. Confira os arquivos e os bindings. Para publicar o leitor, repita o último comando sem `--dry-run`.
+3. Confira na resposta de `GET /reader.json` o cabeçalho `X-Private-Topic-Servers` com a lista de origens e `X-Private-Topic-Server` com a origem padrão. Distribua o QR da nova origem, por exemplo `https://avisos.example.org`. O aparelho ainda precisa de um convite e da aprovação naquele servidor.
+4. Valide em **Topics** os dois grupos de tópicos. O adaptador usa o endereço em `X-Private-Topic-Server` para escolher exclusivamente o binding autorizado. Um destino desconhecido recebe HTTP 403. A ausência do cabeçalho mantém o comportamento padrão para clientes antigos.
+
+Retirar uma origem do catálogo interrompe o acesso pelo adaptador. Revogue também as chaves no servidor quando necessário. O PWA conserva os dados locais para evitar perder o vínculo em uma indisponibilidade de configuração.
+
 ## Verificação
 
 Para a validação real, use somente a caixa inicial vazia de `private-topic.aneety.com`, sem convites pendentes, aparelhos, `ADMIN_TOKEN` ou `PUBLISHERS`. Execute depois de publicar a versão atual e **antes de cadastrar as credenciais permanentes**. O teste opera no domínio real e troca temporariamente a versão ativa. Não o execute durante outro deploy. A credencial Cloudflare precisa gerenciar versões e deployments do Worker.
@@ -250,7 +275,7 @@ Confira `origin`, `rpId` e `storage` no primeiro retorno e a chave pública em `
 
 Para validar um publicador existente, confira no painel se o ID está autorizado e se há um aparelho aprovado. Com a caixa sem aparelhos, um envio autorizado retorna HTTP 409. Publique um texto fictício pelo [procedimento de publicação](#publicar-mensagens). O HTTP 201 confirma a gravação. Confira o recebimento na caixa, abra a mensagem e compare o conteúdo. Se o tópico permitir releitura, recarregue o leitor e abra a mesma entrega novamente. O recibo administrativo se aplica somente ao teste direcionado a um aparelho.
 
-Para repetir o cenário local com o ID de exemplo `principal`, mantenha o checkout do leitor em `../private-subscriber` e execute `npm run test:pwa --silent`. Esse teste usa credenciais efêmeras, dois autenticadores virtuais e simula os serviços de push. Não altera as permissões em produção.
+Para repetir o cenário local com o ID de exemplo `principal`, mantenha o checkout do leitor em `../private-subscriber` e execute `npm run test:pwa --silent`. A suíte usa credenciais efêmeras e serviços de push simulados. Também vincula um único aparelho a dois Workers locais via QR, reabre as duas caixas, confere leitura e exclusão em tópicos homônimos e remove apenas o segundo vínculo. Não altera as permissões em produção.
 
 ## Limites do plano gratuito
 
