@@ -3,20 +3,40 @@
 </h1>
 
 <p align="center">
-  <a href="requirements.txt"><img src="docs/badges/python.svg" alt="Python 3.12"></a>
-  <a href="src/backend/mailbox.py"><img src="docs/badges/api.svg" alt="API em FastAPI"></a>
-  <a href="docs/devops.md#armazenamento"><img src="docs/badges/dados.svg" alt="Dados em SQLite"></a>
+  <a href="wrangler.jsonc"><img src="docs/badges/api.svg" alt="API em Cloudflare Workers"></a>
+  <a href="docs/devops.md#armazenamento"><img src="docs/badges/dados.svg" alt="Durable Objects com SQLite"></a>
   <a href="docs/uso.md#vincular-o-aparelho"><img src="docs/badges/acesso.svg" alt="Acesso por WebAuthn"></a>
+  <a href="docs/devops.md#web-push"><img src="docs/badges/push.svg" alt="Web Push com VAPID"></a>
 </p>
 
 <p align="center">
+  <a href="docs/README.md"><strong>Documentação</strong></a> ·
+  <a href="docs/devops.md#publicar-mensagens"><strong>API de publicação</strong></a> ·
+  <a href="docs/devops.md#terminal-privado"><strong>Terminal</strong></a> ·
   <a href="docs/uso.md"><strong>Guia do usuário</strong></a> ·
-  <a href="docs/devops.md"><strong>Implantação e operação</strong></a> ·
-  <a href="docs/devops.md#terminal-privado"><strong>Comandos</strong></a> ·
-  <a href="https://github.com/Malnati/private-subscriber"><strong>Aplicativo</strong></a>
+  <a href="https://private-subscriber.aneety.com"><strong>Abrir caixa</strong></a>
 </p>
 
-**Private Topic** é o backend da Caixa Privada. Pelo terminal, o operador autoriza aparelhos e envia mensagens. No [Private Subscriber](https://github.com/Malnati/private-subscriber), o destinatário usa uma chave de acesso para ler cada entrega. Os avisos opcionais informam apenas que há atividade.
+**Private Topic** recebe mensagens por HTTPS e cria uma cópia cifrada para cada aparelho aprovado. No [Private Subscriber](https://github.com/Malnati/private-subscriber), o destinatário confirma a identidade com uma chave de acesso antes de ler. O aviso Web Push informa apenas que há atividade.
+
+## Publicar uma mensagem
+
+Com um aparelho aprovado e um [token autorizado](docs/devops.md#credenciais) para `deploy`, execute no terminal do publicador.
+
+```bash
+curl --fail-with-body https://private-topic.aneety.com/deploy \
+  -H "Authorization: Bearer $PRIVATE_TOPIC_TOKEN" \
+  -H 'Content-Type: text/plain' \
+  --data-binary 'Versão publicada com sucesso.'
+```
+
+O servidor responde com HTTP 201, o identificador da entrega e o prazo de expiração. A resposta confirma o armazenamento. O recebimento do aviso depende do navegador e da permissão no aparelho.
+
+| Tópico | Prazo | Leitura |
+| --- | --- | --- |
+| `security` | 5 minutos | Única para a caixa inteira |
+| `recovery` | 2 minutos | Única para a caixa inteira |
+| `application`, `deploy`, `grafana` | 24 horas | Cada aparelho pode reabrir ou excluir a própria cópia |
 
 ## Da vinculação à leitura
 
@@ -32,20 +52,17 @@
 2. **Escolha** uma entrega por tópico. A indicação de leitura única vale para todos os aparelhos da caixa.
 3. **Confirme** sua identidade para abrir a mensagem. O aplicativo oculta o texto após 30 segundos ou ao sair da tela.
 
-## Como começar
+## Como a caixa funciona
 
-| Objetivo | Guia |
-| --- | --- |
-| Instalar o app e receber a primeira mensagem | [Vincular o aparelho](docs/uso.md#vincular-o-aparelho) |
-| Publicar o serviço junto ao PWA | [Configurar Python, systemd e HTTPS](docs/devops.md) |
-| Aprovar um aparelho ou conferir um recibo | [Operar pelo terminal](docs/devops.md#terminal-privado) |
-| Recuperar o acesso após perder o celular | [Revogar o aparelho](docs/uso.md#trocar-ou-perder-o-aparelho) |
+```mermaid
+flowchart LR
+  A[Publicador] -->|HTTPS + token| B[private-topic]
+  C[Private Subscriber] -->|"/vault/*"| D[private-subscriber]
+  D -->|Service Binding| B
+  B --> E[("Durable Object · SQLite")]
+  E -->|Web Push + VAPID| F[Avisos do navegador]
+```
 
-## O que o servidor publica
+O [Worker](src/worker.js) separa os tokens de publicação e administração. O leitor usa a entrada interna `Reader` e WebAuthn. O [Durable Object](src/mailbox.js) controla o acesso, a leitura única e a expiração em SQLite.
 
-| Rota | Função |
-| --- | --- |
-| `GET /reader.json` | Informa a origem, o domínio da chave de acesso e o nome do armazenamento local do leitor. |
-| `POST /vault/{action}` | Atende à vinculação, consulta, leitura, confirmação, exclusão e inscrição em avisos. |
-
-O [serviço](src/backend/mailbox.py) atende a uma caixa com cinco tópicos configuráveis. O [terminal privado](scripts/mailbox.py) administra a caixa no servidor. Os [arquivos do PWA](https://github.com/Malnati/private-subscriber/tree/main/frontend/standalone/push) são publicados separadamente, no mesmo domínio HTTPS da API.
+A configuração usa recursos do **Workers Free**. Consulte os [limites e cuidados de operação](docs/devops.md#limites-do-plano-gratuito) antes de dimensionar a caixa.
