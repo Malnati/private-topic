@@ -19,6 +19,15 @@
 
 **Private Topic** recebe mensagens por HTTPS e cria uma cópia cifrada para cada aparelho aprovado. No [Private Subscriber](https://github.com/Malnati/private-subscriber), o destinatário confirma a identidade com uma chave de acesso antes de ler. O aviso Web Push informa apenas que há atividade.
 
+<p align="center">
+  <a href="https://private-subscriber.aneety.com/?provider=https://private-topic.aneety.com/">
+    <img src="docs/imagens/qr-provedor.svg" alt="QR Code para configurar private-topic.aneety.com no Private Subscriber"><br>
+    <strong>Configurar o Private Topic no Private Subscriber</strong>
+  </a>
+</p>
+
+Abra o link ou leia o QR Code na tela **Vincular aparelho**. Quando aparecer **Servidor configurado**, peça o convite ao operador para concluir a vinculação.
+
 ## Publicar uma mensagem
 
 Cada caixa começa apenas com `private`, ativo, com releitura por até **86.400 segundos** e sem publicadores autorizados. [Libere o primeiro publicador](docs/devops.md#liberar-a-primeira-publicação) e aprove um aparelho. Defina `PUBLISHER_TOKEN` no terminal do publicador e execute o comando abaixo.
