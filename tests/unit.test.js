@@ -337,3 +337,35 @@ test("reusing an old name follows its new policy and disabled topics preserve pe
   for (const device of ["a", "b"])
     await assert.rejects(box.read(device, trial.body.id), { status: 403 });
 });
+
+test("Web Push accepts Chrome's Google FCM delivery endpoint and rejects unrelated origins, paths and keys", async () => {
+  const { createECDH, randomBytes } = await import("node:crypto");
+  const { validatePush } = await import("../src/protocol.js");
+  const auth = randomBytes(16).toString("base64url");
+  const p256dh = createECDH("prime256v1").generateKeys().toString("base64url");
+  const endpoint = "https://jmt17.google.com/fcm/send/example:token_1-2";
+  const subscription = { endpoint, auth, p256dh };
+  assert.deepEqual(await validatePush(subscription), {
+    endpoint,
+    keys: { auth, p256dh },
+  });
+  for (const endpoint of [
+    "https://jmt17.google.com/admin/secret",
+    "https://jmt17.google.com/fcm/send/",
+    "https://jmt17.google.com/fcm/send/t?redirect=1",
+    "https://jmt17.google.com/fcm/send/t/other",
+    "https://jmt17.google.com.invalid/fcm/send/t",
+    "https://other.google.com/fcm/send/t",
+    "http://jmt17.google.com/fcm/send/t",
+    "https://user@jmt17.google.com/fcm/send/t",
+    "https://jmt17.google.com:8443/fcm/send/t",
+    "https://jmt17.google.com/fcm/send/t#fragment",
+  ])
+    await assert.rejects(validatePush({ ...subscription, endpoint }), {
+      status: 403,
+    });
+  for (const invalid of [{ auth: "bad" }, { p256dh: "bad" }])
+    await assert.rejects(validatePush({ ...subscription, ...invalid }), {
+      status: 403,
+    });
+});

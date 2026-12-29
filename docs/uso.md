@@ -34,7 +34,7 @@ A caixa começa com o tópico **private**. O operador pode criar outros e mudar 
 | Leitura única | A primeira abertura consome a mensagem em todos os aparelhos. |
 | Releitura | Você pode reabrir até o vencimento ou excluir a cópia do seu aparelho. |
 
-As capturas ilustram tópicos configurados pelo operador. A versão atual do leitor pode mostrar um prazo fixo de 60 segundos. Confirme a validade com o operador. Desativar um tópico mantém as mensagens pendentes até o vencimento original.
+As capturas ilustram tópicos configurados pelo operador. O prazo exibido em cada entrega começa na publicação. Uma indicação de 24 h significa que a mensagem vence 24 horas depois do horário mostrado. Desativar um tópico mantém as mensagens pendentes até o vencimento original.
 
 Abrir a mensagem não renova o prazo. Para entregas de **leitura única**, espere até poder ler sem interrupções. Se a conexão cair durante a abertura, a entrega pode já ter sido consumida.
 

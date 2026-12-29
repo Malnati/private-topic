@@ -11,12 +11,18 @@ import {
   notifications,
   admin,
   publisher,
+  restricted,
 } from "./runtime.js";
 
 const root = resolve("../private-subscriber/frontend/standalone/push");
 
 test("real PWA, two virtual authenticators, isolated copies, one-time delivery and direct push", async (t) => {
-  const { api, pwa, mf } = await runtime();
+  const { api, pwa, mf } = await runtime({
+    registry: [
+      { id: "principal", token: publisher },
+      { id: "outro", token: restricted },
+    ],
+  });
   t.after(() => mf.dispose());
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
@@ -52,27 +58,33 @@ test("real PWA, two virtual authenticators, isolated copies, one-time delivery a
       auth: randomBytes(16).toString("base64url"),
       p256dh: createECDH("prime256v1").generateKeys().toString("base64url"),
     };
-    await page.addInitScript((keys) => {
-      const pushManager = {
-        getSubscription: async () => null,
-        subscribe: async () => ({
-          toJSON: () => ({
-            keys,
-            endpoint: "https://web.push.apple.com/" + keys.auth,
+    await page.addInitScript(
+      ({ keys, scanServer }) => {
+        const pushManager = {
+          getSubscription: async () => null,
+          subscribe: async () => ({
+            toJSON: () => ({
+              keys,
+              endpoint:
+                (scanServer
+                  ? "https://jmt17.google.com/fcm/send/"
+                  : "https://web.push.apple.com/") + keys.auth,
+            }),
+            unsubscribe: async () => true,
           }),
-          unsubscribe: async () => true,
-        }),
-      };
-      Object.defineProperty(navigator, "serviceWorker", {
-        value: {
-          register: async () => {},
-          ready: Promise.resolve({ pushManager }),
-        },
-      });
-      Object.defineProperty(window, "Notification", {
-        value: { permission: "granted" },
-      });
-    }, keys);
+        };
+        Object.defineProperty(navigator, "serviceWorker", {
+          value: {
+            register: async () => {},
+            ready: Promise.resolve({ pushManager }),
+          },
+        });
+        Object.defineProperty(window, "Notification", {
+          value: { permission: "granted" },
+        });
+      },
+      { keys, scanServer },
+    );
     await page.route("**/*", async (route) => {
       const req = route.request();
       const url = new URL(req.url());
@@ -150,17 +162,28 @@ test("real PWA, two virtual authenticators, isolated copies, one-time delivery a
   }
   // Optional consumer regression. Provision its fixtures through the Worker API.
   const topics = ["avisos", "auditoria", "private", "pedidos", "relatorios"];
+  const publishPrivate = (key) => post(api, "/private", "Teste private", key);
+  assert.equal((await publishPrivate(publisher)).status, 403);
+  await op("topics/update", { name: "private", publisherIds: ["principal"] });
+  assert.deepEqual((await op("topics/list")).topics, [
+    { ...initial, publisherIds: ["principal"] },
+  ]);
+  assert.equal((await publishPrivate(publisher)).status, 409);
   for (const [i, name] of topics.entries()) {
-    await op(name === "private" ? "topics/update" : "topics/create", {
+    if (name === "private") continue;
+    await op("topics/create", {
       ...initial,
       name,
       once: i < 2,
       ttlSeconds: 60,
-      publisherIds: ["monitoramento"],
+      publisherIds: ["principal"],
     });
   }
   const { page, device } = await enroll(true);
   const second = await enroll();
+  for (const key of [restricted, admin])
+    assert.equal((await publishPrivate(key)).status, 403);
+  assert.equal(notifications.length, 0);
   function checkExpiry(start, expires, ttl = 60) {
     assert.ok(
       expires >= start + ttl && expires <= Math.floor(Date.now() / 1000) + ttl,
@@ -169,6 +192,7 @@ test("real PWA, two virtual authenticators, isolated copies, one-time delivery a
   const start = Math.floor(Date.now() / 1000);
   const msg = await op("test", { device });
   checkExpiry(start, msg.expires, 120);
+  await page.getByText("Leitura única · 2 min", { exact: true }).waitFor();
   await page.locator("#deliveries button").click();
   await page.getByText("Entrega aberta.", { exact: false }).waitFor();
   assert.ok((await op("receipt", { device, id: msg.id })).opened);
@@ -178,12 +202,13 @@ test("real PWA, two virtual authenticators, isolated copies, one-time delivery a
     const r = await post(api, "/" + topic, "Teste " + topic, publisher);
     assert.equal(r.status, 201);
     const { expires } = await r.json();
-    checkExpiry(sent, expires);
+    checkExpiry(sent, expires, topic === "private" ? initial.ttlSeconds : 60);
   }
   await page.getByText("5 mensagens", { exact: true }).waitFor();
   const labels = await page.locator("#deliveries small").allTextContents();
   assert.equal(labels.filter((s) => s === "Leitura única · 60 s").length, 2);
-  assert.equal(labels.filter((s) => s === "Disponível por 60 s").length, 3);
+  assert.equal(labels.filter((s) => s === "Disponível por 60 s").length, 2);
+  assert.equal(labels.filter((s) => s === "Disponível por 24 h").length, 1);
   const button = (p, topic) =>
     p
       .locator("#deliveries section")
@@ -202,6 +227,21 @@ test("real PWA, two virtual authenticators, isolated copies, one-time delivery a
   await button(second.page, "private").click();
   await second.page.getByText("Entrega aberta.", { exact: false }).waitFor();
   assert.equal(await second.page.innerText("#message"), "Teste private");
+  await second.page.reload();
+  await second.page
+    .getByText("Avisos ativados neste aparelho.", { exact: false })
+    .waitFor();
+  await button(second.page, "private").click();
+  await second.page.getByText("Entrega aberta.", { exact: false }).waitFor();
+  assert.equal(await second.page.innerText("#message"), "Teste private");
+  await second.page.getByRole("button", { name: "Excluir" }).click();
+  await second.page.getByText("Mensagem excluída.", { exact: false }).waitFor();
+  assert.equal(
+    notifications.filter(
+      (n) => new URL(n.endpoint).hostname === "jmt17.google.com",
+    ).length,
+    6,
+  );
   assert.equal(notifications.length, 11);
   for (const n of notifications) {
     assert.ok(

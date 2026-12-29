@@ -201,7 +201,7 @@ As alterações de política e permissões são transacionais. A publicação pr
 
 ## Web Push
 
-O [serviço](../src/protocol.js) usa Web Push com VAPID e `aes128gcm` para enviar somente um aviso genérico aos serviços de entrega da Apple, Google e Mozilla. As respostas 404 ou 410 removem inscrições obsoletas. Sem inscrição, o usuário ainda pode consultar a caixa.
+O [serviço](../src/protocol.js) usa Web Push com VAPID e `aes128gcm` para enviar somente um aviso genérico aos serviços de entrega da Apple, Google e Mozilla. Para o domínio `jmt17.google.com` usado pelo Chromium, somente o caminho HTTPS `/fcm/send/{identificador}` é aceito. As respostas 404 ou 410 removem inscrições obsoletas. Sem inscrição, o usuário ainda pode consultar a caixa.
 
 Na primeira instalação, confira se `VAPID_KEYS` já existe em **Secrets** do Worker `private-topic`. Execute o comando abaixo **somente se estiver ausente**. Ele envia o par P-256 diretamente ao Wrangler. Preserve esse segredo nas atualizações para manter as inscrições.
 
@@ -215,7 +215,7 @@ node scripts/vapid.js | npx wrangler secret put VAPID_KEYS
 
 O [adaptador](../src/subscriber.js) roda no Worker `private-subscriber`. A [configuração do leitor](../wrangler.subscriber.jsonc) vincula `READER` à entrada `private-topic#Reader`. Os arquivos estáticos têm prioridade. O adaptador atende aos caminhos da API e devolve 404 para os demais caminhos sem arquivo.
 
-O contrato de `/vault/status` mantém `topics` como lista de nomes e `items[].once` como booleano. A caixa inclui tópicos ativos e nomes com entregas válidas para aquele aparelho, mesmo que desativados. Nenhuma permissão é enviada ao leitor. O rótulo fixo de 60 segundos do leitor atual pode divergir do TTL configurado. Consulte a política do servidor para determinar o prazo. Esta atualização publica apenas o Worker `private-topic`.
+O contrato de `/vault/status` mantém `topics` como lista de nomes e `items[].once` como booleano. A caixa inclui tópicos ativos e nomes com entregas válidas para aquele aparelho, mesmo que desativados. Nenhuma permissão é enviada ao leitor. Na resposta cifrada, `items[].expires` e `items[].created` são instantes Unix em segundos. O leitor exibe a diferença entre eles como validade original da entrega. Se o servidor não informar o vencimento, o leitor indica somente o modo de leitura.
 
 ## Verificação
 
@@ -240,6 +240,12 @@ curl -fsS "$url/vault/config" -H "Origin: $url" -H 'Content-Type: application/js
 ```
 
 Confira `origin`, `rpId` e `storage` no primeiro retorno e a chave pública em `key` no segundo. O POST sem `Origin` deve devolver 403.
+
+### Validar a entrega pelo painel
+
+Para validar um publicador existente, confira no painel se o ID está autorizado e se há um aparelho aprovado. Com a caixa sem aparelhos, um envio autorizado retorna HTTP 409. Publique um texto fictício pelo [procedimento de publicação](#publicar-mensagens). O HTTP 201 confirma a gravação. Confira o recebimento na caixa, abra a mensagem e compare o conteúdo. Se o tópico permitir releitura, recarregue o leitor e abra a mesma entrega novamente. O recibo administrativo se aplica somente ao teste direcionado a um aparelho.
+
+Para repetir o cenário local com o ID de exemplo `principal`, mantenha o checkout do leitor em `../private-subscriber` e execute `npm run test:pwa --silent`. Esse teste usa credenciais efêmeras, dois autenticadores virtuais e simula os serviços de push. Não altera as permissões em produção.
 
 ## Limites do plano gratuito
 
