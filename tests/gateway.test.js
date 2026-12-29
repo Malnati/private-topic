@@ -95,6 +95,9 @@ test("reader discovery, optional VAPID key and invalid configuration never call 
 });
 
 for (const action of [
+  "unlock",
+  "session",
+  "logout",
   "status",
   "config",
   "pair",
@@ -367,3 +370,32 @@ for (const status of [403, 503]) {
     assert.equal(primary.mock.callCount(), 0);
   });
 }
+
+test("the reader passes a session only to the internal mailbox after validating origin", async () => {
+  const { vault, run } = gateway();
+  const options = {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Origin: origin,
+      "X-Private-Session": "test-session",
+    },
+    body: JSON.stringify({ device: "local" }),
+  };
+  assert.equal(
+    (await vault.fetch(origin + "/vault/status", options)).status,
+    200,
+  );
+  assert.deepEqual(run.mock.calls[0].arguments[2], {
+    device: "local",
+    session: "test-session",
+  });
+  for (const from of ["https://other.example", "null"]) {
+    options.headers.Origin = from;
+    assert.equal(
+      (await vault.fetch(origin + "/vault/status", options)).status,
+      403,
+    );
+  }
+  assert.equal(run.mock.callCount(), 1);
+});

@@ -7,6 +7,9 @@ export { Mailbox } from "./mailbox.js";
 
 const admin = new Set(["pair", "list", "approve", "revoke", "test", "receipt"]);
 const reader = new Set([
+  "unlock",
+  "session",
+  "logout",
   "status",
   "config",
   "pair",
@@ -145,6 +148,8 @@ async function handle(request, env, internal) {
       auth = authorize(request, env, publish);
     }
     const data = await body(request, publish);
+    if (internal && request.headers.has("X-Private-Session"))
+      data.session = request.headers.get("X-Private-Session");
     if (
       section === "admin" &&
       action.startsWith("topics/") &&

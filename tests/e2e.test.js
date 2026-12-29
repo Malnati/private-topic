@@ -75,10 +75,10 @@ async function authenticator(browser, vault, code, remember) {
     );
     return (status) => vault("verify", { id, response }, status);
   }
-  const { device } = await (await sign("pair", { code, spki }))();
+  const { device, session } = await (await sign("pair", { code, spki }))();
   remember(device);
   const status = async () =>
-    JSON.parse(decrypt((await vault("status", { device })).envelope));
+    JSON.parse(decrypt((await vault("status", { device, session })).envelope));
   const { proof } = await status();
   await vault("confirm", { device, proof: "bad" }, 403);
   await vault("confirm", { device, proof });

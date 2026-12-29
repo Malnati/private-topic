@@ -14,6 +14,27 @@ import {
   restricted,
 } from "./runtime.js";
 
+// Chromium's automation context is a tab. Simulate only the installed display
+// mode and camera permission. Use the browser's virtual WebAuthn authenticator.
+async function installed(page) {
+  await page.addInitScript(() => {
+    const media = window.matchMedia.bind(window);
+    window.matchMedia = (q) =>
+      q === "(display-mode: standalone)" ? { matches: true } : media(q);
+    const query = navigator.permissions.query.bind(navigator.permissions);
+    navigator.permissions.query = async (desc) =>
+      desc.name === "camera"
+        ? Object.assign(new EventTarget(), { state: "granted" })
+        : query(desc);
+    const get = navigator.credentials.get.bind(navigator.credentials);
+    window.passkeyPrompts = 0;
+    navigator.credentials.get = (opts) => {
+      window.passkeyPrompts++;
+      return get(opts);
+    };
+  });
+}
+
 const root = resolve("../private-subscriber/frontend/standalone/push");
 
 test("real PWA, two virtual authenticators, isolated copies, one-time delivery and direct push", async (t) => {
@@ -42,6 +63,7 @@ test("real PWA, two virtual authenticators, isolated copies, one-time delivery a
       serviceWorkers: "block",
       permissions: ["clipboard-write", "clipboard-read"],
     });
+    await installed(page);
     page.setDefaultTimeout(12000);
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("WebAuthn.enable");
@@ -251,6 +273,8 @@ test("real PWA, two virtual authenticators, isolated copies, one-time delivery a
     assert.match(n.headers.get("authorization"), /^vapid t=/);
     assert.equal(n.body.byteLength, 4096);
   }
+  assert.equal(await page.evaluate(() => window.passkeyPrompts), 0);
+  assert.equal(await second.page.evaluate(() => window.passkeyPrompts), 1);
   await op("revoke", { device });
   assert.deepEqual(
     await (await post(pwa, "/vault/status", { device })).json(),
@@ -276,6 +300,7 @@ test("one installed reader pairs by QR with two independent local workers", asyn
     serviceWorkers: "block",
     viewport: { width: 390, height: 844 },
   });
+  await installed(page);
   page.setDefaultTimeout(15000);
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("WebAuthn.enable");
@@ -373,7 +398,9 @@ test("one installed reader pairs by QR with two independent local workers", asyn
       201,
     );
   }
+  assert.equal(await page.evaluate(() => window.passkeyPrompts), 0);
   await page.reload();
+  await page.locator("[data-unlock]").click();
   await page.getByText("2 mensagens", { exact: true }).waitFor();
   assert.equal(await page.locator("#provider-list button").count(), 2);
   for (const address of [firstServer, secondServer]) {
@@ -387,6 +414,7 @@ test("one installed reader pairs by QR with two independent local workers", asyn
   await page
     .getByText("Nenhuma mensagem disponível", { exact: true })
     .waitFor();
+  assert.equal(await page.evaluate(() => window.passkeyPrompts), 2);
   await scan(secondServer);
   await page.locator("#providers").waitFor();
   assert.equal(await page.locator("#provider-list button").count(), 2);

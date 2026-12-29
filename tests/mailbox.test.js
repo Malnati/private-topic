@@ -84,7 +84,7 @@ test("pairing, encrypted confirmation, approval and revocation enforce lifecycle
   assert.equal(options.rpID, "localhost");
   assert.equal(options.authenticatorSelection.userVerification, "required");
   assert.equal((await vault("pair", data)).status, 403);
-  const { device: paired } = (await verify(id)).body;
+  const { device: paired, session } = (await verify(id)).body;
   assert.match(paired, /^[a-f0-9]{32}$/);
   const verified =
     providers.verifyRegistrationResponse.mock.calls[0].arguments[0];
@@ -94,7 +94,11 @@ test("pairing, encrypted confirmation, approval and revocation enforce lifecycle
   assert.equal((await verify(id)).status, 403);
   const target = { device: paired };
   const status = async () =>
-    JSON.parse(keys.decrypt((await vault("status", target)).body.envelope));
+    JSON.parse(
+      keys.decrypt(
+        (await vault("status", { ...target, session })).body.envelope,
+      ),
+    );
   const { approved, proof } = await status();
   assert.equal(approved, false);
   assert.ok(proof);
@@ -247,7 +251,14 @@ test("read by ID and FIFO preserve separate copies, order and limited deletion r
     b = await send("second");
   await admin("topics/disable", { name });
   const state = JSON.parse(
-    keys.decrypt((await vault("status", { device })).body.envelope),
+    keys.decrypt(
+      (
+        await vault("status", {
+          device,
+          session: (await signIn(vault)).body.session,
+        })
+      ).body.envelope,
+    ),
   );
   assert.deepEqual(state.topics, ["private", "news"]);
   assert.deepEqual(
@@ -278,7 +289,7 @@ test("read by ID and FIFO preserve separate copies, order and limited deletion r
   assert.equal(options.expectedRPID, "localhost");
   assert.equal(options.requireUserVerification, true);
   assert.equal(options.credential.id, "YQ");
-  assert.equal(box.device(device).counter, 5);
+  assert.equal(box.device(device).counter, 6); // Includes the session used to list topics.
 });
 
 test("one-time policy consumes every copy and ignores later policy changes", async (t) => {
@@ -429,3 +440,152 @@ for (const status of [201, 404, 410, 503, "timeout", "renewed"]) {
     },
   );
 }
+
+async function signIn(vault, target = device, response = assertion()) {
+  const start = await vault("unlock", { device: target });
+  assert.equal(start.status, 200);
+  assert.equal(start.body.options.userVerification, "required");
+  return vault("session", { id: start.body.id, response });
+}
+
+test("one verified credential opens a bounded session for reads and push without further WebAuthn prompts", async (t) => {
+  const { add, vault, box, db } = setup(t);
+  add();
+  const {
+    body: { session, expiresIn },
+  } = await signIn(vault);
+  assert.match(session, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(expiresIn, 900);
+  assert.notEqual(box.first("SELECT hash FROM access_session").hash, session);
+  const auth = { device, session };
+  assert.equal((await vault("status", auth)).status, 200);
+  for (const action of ["read", "subscribe", "unsubscribe", "read"]) {
+    const {
+      body: { id, sessionBound },
+    } = await vault(action, { ...auth, subscription });
+    assert.equal(sessionBound, true);
+    const op = { id, session };
+    const result = await vault("verify", op);
+    assert.equal(result.status, 200);
+    assert.equal((await vault("verify", op)).status, 403);
+  }
+  assert.equal(providers.verifyAuthenticationResponse.mock.callCount(), 1);
+  assert.equal(box.device(device).counter, 1);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM challenge").get().n, 0);
+});
+
+for (const action of ["status", "read", "subscribe", "unsubscribe", "logout"]) {
+  test(
+    action + " rejects another device and invalid, expired or revoked sessions",
+    async (t) => {
+      const { add, vault, admin } = setup(t);
+      add();
+      add(second, other.spki);
+      const { session } = (await signIn(vault)).body;
+      for (const data of [
+        { device: second, session },
+        { device, session: "invalid" },
+        { device, session: "_".repeat(43) },
+      ])
+        assert.equal(
+          (await vault(action, { ...data, subscription })).status,
+          401,
+        );
+      t.mock.timers.tick(900000);
+      assert.equal(
+        (await vault(action, { device, session, subscription })).status,
+        401,
+      );
+      const fresh = (await signIn(vault)).body.session;
+      await admin("revoke", { device });
+      assert.notEqual(
+        (await vault(action, { device, session: fresh, subscription })).status,
+        200,
+      );
+    },
+  );
+}
+
+for (const action of ["read", "subscribe", "unsubscribe"]) {
+  test(action + " cannot finish without the same active session", async (t) => {
+    const { add, vault } = setup(t);
+    add();
+    const { session } = (await signIn(vault)).body;
+    for (const token of [undefined, "a".repeat(43)]) {
+      const { id } = (await vault(action, { device, session, subscription }))
+        .body;
+      assert.equal((await vault("verify", { id, session: token })).status, 401);
+      assert.equal((await vault("verify", { id, session })).status, 403);
+    }
+    const { id } = (await vault(action, { device, session, subscription }))
+      .body;
+    assert.equal((await vault("logout", { device, session })).status, 200);
+    assert.equal((await vault("verify", { id, session })).status, 401);
+    assert.equal((await vault("logout", { device, session })).status, 401);
+  });
+}
+
+test("sessions cannot authorize a different challenge or survive expiration and alarm cleanup", async (t) => {
+  const { add, box, vault, verify } = setup(t);
+  add();
+  const wrong = await vault("read", { device });
+  assert.equal(
+    (await vault("session", { id: wrong.body.id, response: assertion() }))
+      .status,
+    403,
+  );
+  const start = await vault("unlock", { device });
+  assert.equal((await verify(start.body.id)).status, 403);
+  assert.equal(
+    (await vault("session", { id: start.body.id, response: assertion() }))
+      .status,
+    403,
+  );
+  for (const bad of [
+    assertion("other"),
+    assertion("YQ", { crossOrigin: true }),
+    {},
+  ])
+    assert.equal((await signIn(vault, device, bad)).status, 403);
+  const { session } = (await signIn(vault)).body;
+  assert.equal((await vault("status", { device })).status, 401);
+  t.mock.timers.tick(899000);
+  const { id } = (await vault("read", { device, session })).body;
+  t.mock.timers.tick(1000);
+  assert.equal((await vault("verify", { id, session })).status, 401);
+  await box.alarm();
+  assert.equal(box.first("SELECT count(*) AS n FROM access_session").n, 0);
+});
+
+test("registration starts a session but pending and expired devices cannot read", async (t) => {
+  const { vault, admin, verify, box } = setup(t);
+  const { code } = (await admin("pair")).body;
+  const { id } = (await vault("pair", { code, spki: keys.spki })).body;
+  const { device: paired, session } = (await verify(id)).body;
+  assert.ok(session);
+  const auth = { device: paired, session };
+  assert.equal((await vault("status", auth)).status, 200);
+  for (const action of ["read", "subscribe", "unsubscribe"])
+    assert.equal((await vault(action, { ...auth, subscription })).status, 403);
+  assert.equal((await signIn(vault, paired)).status, 200);
+  t.mock.timers.tick(300000);
+  assert.equal((await vault("unlock", { device: paired })).status, 410);
+  await box.alarm();
+  assert.equal(box.first("SELECT count(*) AS n FROM access_session").n, 0);
+});
+
+test("each new unlock rotates only its own device session", async (t) => {
+  const { vault, add } = setup(t);
+  add();
+  add(second, other.spki);
+  const a = (await signIn(vault)).body.session;
+  const b = (await signIn(vault, second, assertion(second))).body.session;
+  const c = (await signIn(vault)).body.session;
+  assert.notEqual(a, c);
+  assert.equal((await vault("status", { device, session: a })).status, 401);
+  assert.equal((await vault("status", { device, session: c })).status, 200);
+  assert.equal(
+    (await vault("status", { device: second, session: b })).status,
+    200,
+  );
+});
