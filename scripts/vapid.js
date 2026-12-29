@@ -13,8 +13,13 @@ try {
     Buffer.from(x, "base64url"),
     Buffer.from(y, "base64url"),
   ]).toString("base64url");
+  process.stdout.once("error", failed);
   process.stdout.write(JSON.stringify({ publicKey, privateKey: d }));
 } catch {
+  failed();
+}
+
+function failed() {
   console.error(
     "ERRO — Não foi possível gerar as chaves em segurança. Envie a saída diretamente ao Wrangler por um pipe.",
   );

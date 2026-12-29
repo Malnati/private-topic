@@ -175,13 +175,12 @@ async function main() {
       { env, encoding: "utf8", timeout: 180000 },
     );
     if (result.status !== 0) {
-      const summary = result.stdout
-        ?.split("\n")
-        .find((line) => line.includes(" • "));
+      const location = result.stdout?.match(
+        /\btests\/e2e\.test\.js:\d+:\d+\b/,
+      )?.[0];
       const error = new Error();
       error.report =
-        summary?.split(" • ").slice(0, 2).join(" • ") ??
-        "Confira o limite de tempo e a instalação do Chromium.";
+        location ?? "Confira o limite de tempo e a instalação do Chromium.";
       throw error;
     }
   });

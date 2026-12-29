@@ -146,6 +146,8 @@ export async function validatePush({ endpoint, auth, p256dh }) {
         /^https:\/\/jmt17\.google\.com\/fcm\/send\/[A-Za-z0-9:_-]+$/.test(
           endpoint,
         )) &&
+      typeof auth === "string" &&
+      typeof p256dh === "string" &&
       /^[A-Za-z0-9_-]{22}$/.test(auth) &&
       /^[A-Za-z0-9_-]{87}$/.test(p256dh),
   );

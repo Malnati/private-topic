@@ -1,12 +1,7 @@
+import { deviceKeys } from "./keys.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  generateKeyPairSync,
-  privateDecrypt,
-  createDecipheriv,
-  randomBytes,
-  createECDH,
-} from "node:crypto";
+import { randomBytes, createECDH } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import {
@@ -41,7 +36,7 @@ const service = (host) => ({
       signal: AbortSignal.timeout(15000),
     }),
 });
-const decode = (value) => Buffer.from(value, "base64");
+
 async function authenticator(browser, vault, code, remember) {
   const page = await browser.newPage();
   await page.route(reader + "/", (route) =>
@@ -59,27 +54,7 @@ async function authenticator(browser, vault, code, remember) {
       hasResidentKey: true,
     },
   });
-  const { privateKey, publicKey } = generateKeyPairSync("rsa", {
-    modulusLength: 2048,
-  });
-  const spki = publicKey
-    .export({ format: "der", type: "spki" })
-    .toString("base64");
-  const unwrap = (data) =>
-    privateDecrypt({ key: privateKey, oaepHash: "sha256" }, decode(data));
-  function decrypt({ wrapped, iv, ciphertext }) {
-    const decipher = createDecipheriv(
-        "aes-256-gcm",
-        unwrap(wrapped),
-        decode(iv),
-      ),
-      body = decode(ciphertext);
-    decipher.setAuthTag(body.subarray(-16));
-    return Buffer.concat([
-      decipher.update(body.subarray(0, -16)),
-      decipher.final(),
-    ]).toString();
-  }
+  const { spki, unwrap, decrypt } = deviceKeys();
   async function sign(action, data) {
     const { id, options, sealed } = await vault(action, data);
     options.challenge = unwrap(sealed).toString("base64url");

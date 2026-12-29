@@ -1,0 +1,431 @@
+import { test, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import { randomBytes, createECDH } from "node:crypto";
+import * as providers from "./providers.js";
+import { deviceKeys } from "./keys.js";
+import { origin, initial } from "./runtime.js";
+
+const hooks = registerHooks({
+  resolve(specifier, context, next) {
+    if (
+      ["@simplewebauthn/server", "@block65/webcrypto-web-push"].includes(
+        specifier,
+      )
+    )
+      return {
+        shortCircuit: true,
+        url: new URL("./providers.js", import.meta.url).href,
+      };
+    return next(specifier, context);
+  },
+});
+const { local } = await import("./local.js");
+hooks.deregister();
+
+const keys = deviceKeys();
+const other = deviceKeys();
+const device = "a".repeat(32);
+const second = "b".repeat(32);
+const now = 1800000000;
+const subscription = {
+  endpoint: "https://web.push.apple.com/test",
+  auth: randomBytes(16).toString("base64url"),
+  p256dh: createECDH("prime256v1").generateKeys().toString("base64url"),
+};
+function assertion(id = "YQ", client = {}) {
+  return {
+    id,
+    response: {
+      clientDataJSON: Buffer.from(JSON.stringify(client)).toString("base64url"),
+    },
+  };
+}
+
+beforeEach((t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: now * 1000 });
+  for (const fn of Object.values(providers)) fn.mock.resetCalls();
+  t.mock.method(globalThis, "fetch", async () => {
+    throw Error("Unexpected network call");
+  });
+});
+
+function setup(t) {
+  const { ctx, open, db } = local(t);
+  const box = open({
+    VAPID_KEYS: '{"publicKey":"test"}',
+    VAPID_SUBJECT: origin,
+  });
+  const admin = (action, data = {}) => box.run("admin", action, data);
+  const vault = (action, data = {}) => box.run("vault", action, data);
+  const verify = (id, response = assertion()) =>
+    vault("verify", { id, response });
+  function add(id = device, spki = keys.spki, pending = null) {
+    db.prepare(
+      "INSERT INTO devices(id,spki,credential,verifier,counter,pending) VALUES(?,?,?,'AQI=',0,?)",
+    ).run(id, spki, id === device ? "YQ" : id, pending);
+  }
+  return { ctx, box, db, admin, vault, verify, add };
+}
+
+test("pairing, encrypted confirmation, approval and revocation enforce lifecycle and clear pending access", async (t) => {
+  const { admin, vault, verify, box, add } = setup(t);
+  const { code, expires } = (await admin("pair")).body;
+  assert.equal(expires, now + 60);
+  for (const bad of [
+    { code: "bad", spki: keys.spki },
+    { code, spki: "invalid" },
+  ])
+    assert.equal((await vault("pair", bad)).status, 403);
+  const data = { code, spki: keys.spki };
+  const { id, sealed, options } = (await vault("pair", data)).body;
+  assert.equal(keys.unwrap(sealed).toString(), "abc");
+  assert.equal(options.challenge, undefined);
+  assert.equal(options.rpID, "localhost");
+  assert.equal(options.authenticatorSelection.userVerification, "required");
+  assert.equal((await vault("pair", data)).status, 403);
+  const { device: paired } = (await verify(id)).body;
+  assert.match(paired, /^[a-f0-9]{32}$/);
+  const verified =
+    providers.verifyRegistrationResponse.mock.calls[0].arguments[0];
+  assert.equal(verified.expectedOrigin, origin);
+  assert.equal(verified.expectedChallenge, "YWJj");
+  assert.equal(verified.requireUserVerification, true);
+  assert.equal((await verify(id)).status, 403);
+  const target = { device: paired };
+  const status = async () =>
+    JSON.parse(keys.decrypt((await vault("status", target)).body.envelope));
+  const { approved, proof } = await status();
+  assert.equal(approved, false);
+  assert.ok(proof);
+  assert.deepEqual((await admin("list")).body.devices, [
+    { id: paired, pending: now + 300, confirmed: 0 },
+  ]);
+  assert.equal((await admin("approve", target)).status, 403);
+  for (const wrong of ["bad", proof + "!"])
+    assert.equal(
+      (await vault("confirm", { ...target, proof: wrong })).status,
+      403,
+    );
+  assert.equal((await vault("confirm", { ...target, proof })).status, 200);
+  assert.equal((await vault("confirm", { ...target, proof })).status, 403);
+  assert.equal((await admin("approve", target)).status, 200);
+  assert.deepEqual(await status(), {
+    approved: true,
+    topics: ["private"],
+    items: [],
+  });
+  assert.equal((await admin("approve", target)).status, 403);
+  await admin("pair");
+  await vault("read", target);
+  add(second, other.spki, now + 60);
+  for (const unknown of [device, "wrong"])
+    assert.equal((await admin("revoke", { device: unknown })).status, 403);
+  assert.equal((await admin("list")).body.devices.length, 2);
+  assert.equal((await admin("revoke", target)).status, 200);
+  for (const table of ["devices", "invite", "challenge"])
+    assert.equal(box.first("SELECT count(*) AS n FROM " + table).n, 0);
+  assert.deepEqual((await vault("status", target)).body, { missing: true });
+  assert.equal((await admin("unknown")).status, 404);
+});
+
+test("expired pending devices, invitations and challenges are unavailable before cleanup", async (t) => {
+  const { add, admin, vault, verify, box, ctx } = setup(t);
+  add(device, keys.spki, now + 60);
+  const invite = async () => ({
+    code: (await admin("pair")).body.code,
+    spki: other.spki,
+  });
+  const { id } = (await vault("pair", await invite())).body;
+  const late = await invite();
+  t.mock.timers.tick(60000);
+  assert.equal((await vault("pair", late)).status, 403);
+  assert.equal((await verify(id)).status, 403);
+  assert.equal((await admin("approve", { device })).status, 403);
+  assert.deepEqual((await admin("list")).body, { devices: [] });
+  assert.deepEqual((await vault("status", { device })).body, { missing: true });
+  ctx.storage.setAlarm.mock.resetCalls();
+  await box.alarm();
+  assert.equal(ctx.storage.setAlarm.mock.callCount(), 0);
+  assert.equal(box.first("SELECT count(*) AS n FROM devices").n, 0);
+  assert.equal(box.first("SELECT count(*) AS n FROM invite").n, 0);
+});
+
+test("a full mailbox refuses both a new invite redemption and an in-flight registration", async (t) => {
+  const { add, admin, vault, verify } = setup(t);
+  const pair = async () =>
+    vault("pair", { code: (await admin("pair")).body.code, spki: keys.spki });
+  const { id } = (await pair()).body;
+  for (let i = 0; i < 12; i++) add(String(i), String(i));
+  assert.equal((await pair()).status, 403);
+  assert.equal((await verify(id)).status, 403);
+  assert.equal((await admin("list")).body.devices.length, 12);
+});
+
+for (const action of ["pair", "read", "subscribe", "unsubscribe"]) {
+  test(
+    action +
+      " consumes failed assertions, rejects cross-origin clients and checks expiry after verification",
+    async (t) => {
+      const { add, admin, vault, verify, box } = setup(t);
+      const pair = action === "pair";
+      if (!pair) add();
+      const start = async () => {
+        const args = pair
+          ? { code: (await admin("pair")).body.code, spki: keys.spki }
+          : { device, subscription };
+        const result = await vault(action, args);
+        assert.equal(result.status, 200);
+        return result.body.id;
+      };
+      for (const response of [
+        assertion("YQ", { crossOrigin: true }),
+        assertion("YQ", { topOrigin: origin }),
+        {},
+      ]) {
+        const id = await start();
+        assert.equal((await verify(id, response)).status, 403);
+        assert.equal((await verify(id)).status, 403);
+      }
+      const provider = pair
+        ? providers.verifyRegistrationResponse
+        : providers.verifyAuthenticationResponse;
+      assert.equal(provider.mock.callCount(), 0);
+      provider.mock.mockImplementationOnce(async () => ({ verified: false }));
+      assert.equal((await verify(await start())).status, 403);
+      if (pair)
+        provider.mock.mockImplementationOnce(async () => ({
+          verified: true,
+          registrationInfo: { credential: { id: "YQ" } },
+        }));
+      assert.equal(
+        (await verify(await start(), assertion("different"))).status,
+        403,
+      );
+      const late = await start();
+      // Expire between the first database check and the end of WebAuthn verification.
+      provider.mock.mockImplementationOnce(async () => {
+        t.mock.timers.tick(60000);
+        return pair
+          ? {
+              verified: true,
+              registrationInfo: {
+                credential: {
+                  id: "YQ",
+                  publicKey: Uint8Array.of(1),
+                  counter: 0,
+                },
+              },
+            }
+          : { verified: true, authenticationInfo: { newCounter: 1 } };
+      });
+      assert.equal((await verify(late)).status, 403);
+      if (pair) assert.deepEqual((await admin("list")).body.devices, []);
+      else assert.equal(box.device(device).counter, 0);
+    },
+  );
+}
+
+test("read by ID and FIFO preserve separate copies, order and limited deletion rights", async (t) => {
+  const { add, admin, vault, verify, box } = setup(t);
+  add();
+  add(second, other.spki);
+  const name = "news";
+  await admin("topics/create", {
+    ...initial,
+    name,
+    publisherIds: ["monitoramento"],
+  });
+  const send = async (text) =>
+    (await box.run("publish", name, { text }, "monitoramento")).body;
+  const read = async (id) =>
+    verify((await vault("read", { device, id })).body.id);
+  assert.deepEqual((await read()).body, { envelope: null });
+  for (const id of ["bad", 42])
+    assert.equal((await vault("read", { device, id })).status, 403);
+  const a = await send("first"),
+    b = await send("second");
+  await admin("topics/disable", { name });
+  const state = JSON.parse(
+    keys.decrypt((await vault("status", { device })).body.envelope),
+  );
+  assert.deepEqual(state.topics, ["private", "news"]);
+  assert.deepEqual(
+    state.items.map((i) => [i.id, i.once, i.expires]),
+    [
+      [b.id, false, b.expires],
+      [a.id, false, a.expires],
+    ],
+  );
+  const first = (await read()).body;
+  assert.equal(keys.decrypt(first.envelope), "first");
+  assert.equal(keys.decrypt((await read(b.id)).body.envelope), "second");
+  const remove = { device, id: a.id, token: first.deletion };
+  for (const invalid of [{ device: second }, { id: b.id }, { token: "wrong" }])
+    assert.equal(
+      (await vault("delete", { ...remove, ...invalid })).status,
+      403,
+    );
+  t.mock.timers.tick(45000);
+  assert.equal((await vault("delete", remove)).status, 403);
+  remove.token = (await read(a.id)).body.deletion;
+  assert.equal((await vault("delete", remove)).status, 200);
+  assert.equal((await vault("delete", remove)).status, 403);
+  assert.equal((await read(a.id)).status, 403);
+  assert.equal(other.decrypt((await box.read(second, a.id)).envelope), "first");
+  const options =
+    providers.verifyAuthenticationResponse.mock.calls[0].arguments[0];
+  assert.equal(options.expectedRPID, "localhost");
+  assert.equal(options.requireUserVerification, true);
+  assert.equal(options.credential.id, "YQ");
+  assert.equal(box.device(device).counter, 5);
+});
+
+test("one-time policy consumes every copy and ignores later policy changes", async (t) => {
+  const { add, admin, box } = setup(t);
+  await admin("topics/update", {
+    name: "private",
+    once: true,
+    publisherIds: ["monitoramento"],
+  });
+  const publish = () =>
+    box.run("publish", "private", { text: "once" }, "monitoramento");
+  assert.equal((await publish()).status, 409);
+  add();
+  add(second, other.spki);
+  const { id } = (await publish()).body;
+  await admin("topics/update", { name: "private", once: false });
+  const read = await box.read(device, id);
+  assert.equal(keys.decrypt(read.envelope), "once");
+  assert.equal(read.deletion, null);
+  for (const recipient of [device, second])
+    await assert.rejects(box.read(recipient, id), { status: 403 });
+});
+
+test("test receipts are bound to the last delivery, device, proof and expiry", async (t) => {
+  const { add, admin, vault, box } = setup(t);
+  add();
+  const send = async () => (await admin("test", { device })).body.id;
+  const old = await send(),
+    id = await send();
+  await assert.rejects(box.read(device, old), { status: 403 });
+  const { receipt } = JSON.parse(
+    keys.decrypt((await box.read(device, id)).envelope),
+  );
+  const ack = { device, id, receipt };
+  const opened = async (ref) => (await admin("receipt", ref)).body.opened;
+  for (const invalid of [{ id: old }, { device: second }, { receipt: "wrong" }])
+    assert.equal((await vault("ack", { ...ack, ...invalid })).status, 403);
+  assert.equal(await opened(ack), false);
+  assert.equal((await vault("ack", ack)).status, 200);
+  assert.equal((await vault("ack", ack)).status, 403);
+  assert.equal(await opened(ack), true);
+  assert.equal(await opened({ ...ack, device: second }), false);
+  assert.equal(await opened({ ...ack, id: old }), false);
+  t.mock.timers.tick(120000);
+  assert.equal(await opened(ack), false);
+});
+
+test("challenge quota recovers on expiry and scheduling never delays an earlier alarm", async (t) => {
+  const { add, vault, box, ctx } = setup(t);
+  add();
+  ctx.storage.getAlarm.mock.mockImplementation(async () => (now + 10) * 1000);
+  for (let i = 0; i < 6; i++)
+    assert.equal((await vault("read", { device })).status, 200);
+  for (const action of ["read", "unsubscribe"])
+    assert.equal((await vault(action, { device })).status, 403);
+  assert.equal(ctx.storage.setAlarm.mock.callCount(), 0);
+  t.mock.timers.tick(60000);
+  assert.equal((await vault("read", { device })).status, 200);
+  await box.schedule(now + 5);
+  assert.deepEqual(ctx.storage.setAlarm.mock.calls[0].arguments, [
+    (now + 5) * 1000,
+  ]);
+  ctx.storage.getAlarm.mock.mockImplementation(async () => {
+    throw Error("storage");
+  });
+  assert.equal((await vault("read", { device })).status, 403);
+  assert.equal((await box.run("admin", "pair", {})).status, 500);
+});
+
+test("subscription and cancellation require successful verification and never reuse an endpoint", async (t) => {
+  const { add, box, vault, verify } = setup(t);
+  add();
+  add(second, other.spki);
+  const register = (id) => vault("subscribe", { device: id, subscription });
+  const vapid = box.env.VAPID_KEYS;
+  box.env.VAPID_KEYS = null;
+  assert.equal((await register(device)).status, 403);
+  box.env.VAPID_KEYS = vapid;
+  assert.equal(
+    (await vault("subscribe", { device, subscription: {} })).status,
+    403,
+  );
+  const { id } = (await register(device)).body;
+  assert.equal(box.device(device).subscription, null);
+  assert.equal((await verify(id)).status, 200);
+  assert.equal(box.device(device).endpoint, subscription.endpoint);
+  assert.equal(
+    (await verify((await register(second)).body.id, assertion(second))).status,
+    403,
+  );
+  assert.equal(box.device(second).subscription, null);
+  const cancel = async () => (await vault("unsubscribe", { device })).body.id;
+  const failed = await cancel();
+  assert.equal((await verify(failed, {})).status, 403);
+  assert.equal((await verify(failed)).status, 403);
+  assert.equal(box.device(device).endpoint, subscription.endpoint);
+  assert.equal((await verify(await cancel())).status, 200);
+  assert.equal(box.device(device).endpoint, null);
+  assert.equal(box.device(device).subscription, null);
+});
+
+for (const status of [201, 404, 410, 503, "timeout", "renewed"]) {
+  test(
+    "push delivery handles " + status + " without affecting stored deliveries",
+    async (t) => {
+      const { add, box, vault, verify, admin, ctx, db } = setup(t);
+      add();
+      await verify(
+        (await vault("subscribe", { device, subscription })).body.id,
+      );
+      const cancel = t.mock.fn();
+      fetch.mock.mockImplementation(async () => {
+        if (status === "timeout") throw Error("timeout");
+        if (status === "renewed")
+          db.exec("UPDATE devices SET subscription='new'");
+        return {
+          status: status === "renewed" ? 410 : status,
+          body: { cancel },
+        };
+      });
+      await box.notify(box.device(device), now);
+      assert.equal(fetch.mock.callCount(), 0);
+      const trial = await admin("test", { device });
+      assert.equal(trial.status, 201);
+      const [result] = await ctx.waitUntil.mock.calls[0].arguments[0];
+      assert.equal(
+        result.status,
+        status === "timeout" ? "rejected" : "fulfilled",
+      );
+      const [payload, sub, vapid] =
+        providers.buildPushPayload.mock.calls[0].arguments;
+      assert.deepEqual(payload, {
+        data: "Nova atividade",
+        options: { ttl: 60 },
+      });
+      assert.equal(sub.endpoint, subscription.endpoint);
+      assert.equal(vapid.subject, origin);
+      const [url, init] = fetch.mock.calls[0].arguments;
+      assert.equal(url, subscription.endpoint);
+      assert.equal(init.redirect, "manual");
+      assert.ok(init.signal instanceof AbortSignal);
+      assert.equal(cancel.mock.callCount(), status === "timeout" ? 0 : 1);
+      const row = box.device(device);
+      assert.equal(row.subscription === null, [404, 410].includes(status));
+      assert.equal(row.endpoint === null, [404, 410].includes(status));
+      if (status === "renewed") assert.equal(row.subscription, "new");
+      assert.equal((await box.read(device, trial.body.id)).test, true);
+    },
+  );
+}

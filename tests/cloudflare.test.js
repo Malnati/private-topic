@@ -114,3 +114,31 @@ test("edge readiness requires successive authenticated responses and bounds fail
   for (const code of [403, 500])
     await assert.rejects(waitForAccess(async () => code, sleep));
 });
+
+for (const issue of ["split", "superseded", "bindings", "activation"]) {
+  test(
+    "refuses unsafe Cloudflare deployment before running E2E: " + issue,
+    async () => {
+      const { api, state } = cloud();
+      const run = mock.fn();
+      await assert.rejects(
+        withTestSecrets(async (path, method, body) => {
+          const result = await api(path, method, body);
+          if (issue === "split" && result.deployments)
+            result.deployments[0].versions[0].percentage = 50;
+          if (issue === "superseded" && state.latest === "temp" && result.items)
+            result.items[0].id = "other";
+          if (issue === "bindings" && path.endsWith("/clean"))
+            result.resources.bindings = [];
+          if (issue === "activation" && method === "POST")
+            state.active = "base";
+          return result;
+        }, run),
+      );
+      assert.equal(run.mock.callCount(), 0);
+      assert.equal(state.active, "base");
+      if (issue !== "activation")
+        assert.ok(api.mock.calls.every((c) => c.arguments[1] !== "POST"));
+    },
+  );
+}

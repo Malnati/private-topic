@@ -1,4 +1,3 @@
-import qr from "qrcode-terminal";
 import { createInterface } from "node:readline/promises";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -43,6 +42,7 @@ async function run() {
       "Argumentos inválidos. Consulte node scripts/mailbox.js --help.",
     );
   if (action === "pair" && !device) {
+    const { default: qr } = await import("qrcode-terminal");
     const { code } = await call("pair");
     console.log(
       "OK — Convite criado. Leia o código no Private Subscriber em 60 segundos.\n" +
@@ -51,20 +51,24 @@ async function run() {
     qr.generate(code, { small: true });
   } else if (action === "list" && !device) {
     const { devices } = await call("list");
-    console.log(
-      "OK —",
-      devices.length,
-      "aparelho(s). Confira os identificadores antes de aprovar ou revogar um cadastro.",
-    );
-    for (const d of devices)
-      console.log(
-        d.id,
-        !d.pending
+    const lines = devices.map(
+      (d) =>
+        d.id +
+        " " +
+        (!d.pending
           ? "ativo"
           : d.confirmed
             ? "aguardando aprovação"
-            : "aguardando confirmação",
-      );
+            : "aguardando confirmação"),
+    );
+    console.log(
+      [
+        "OK — " +
+          devices.length +
+          " aparelho(s). Confira os identificadores antes de aprovar ou revogar um cadastro.",
+        ...lines,
+      ].join("\n"),
+    );
   } else if (
     ["approve", "revoke"].includes(action) &&
     /^[0-9a-f]{32}$/.test(device)

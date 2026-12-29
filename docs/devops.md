@@ -165,15 +165,20 @@ Use Node.js 22.19 ou superior, npm e Chromium. Execute na raiz de `private-topic
 ```bash
 npm ci
 npm test --silent
+npm run test:coverage --silent
 CHROMIUM=/usr/bin/chromium npm run test:e2e --silent
-npx wrangler deploy --dry-run
+npm run deploy --silent -- --dry-run
 ```
 
-A suíte local usa SQLite, mocks do armazenamento, do envio de push e da API Cloudflare, além do Worker no Miniflare. O teste de ponta a ponta gera credenciais efêmeras e exercita o protocolo do Service Binding com dois autenticadores WebAuthn virtuais. Ele cria `alertas`, concede e revoga acesso, testa disputas de leitura, recibos e expiração. Não precisa do checkout do aplicativo. Para testes manuais, use secrets descartáveis em `.dev.vars` e `npm run dev`. O terminal `scripts/mailbox.js` usa o domínio de produção.
+Use `npm test --silent` para a suíte local ou `npm run test:coverage --silent` para incluir os percentuais de linhas, ramificações e funções em `src/` e `scripts/`. Em caso de falha, confira o arquivo e a linha indicados, corrija o caso e repita o comando. Os relatórios omitem pilhas de execução e valores das asserções.
+
+Os testes unitários usam SQLite em memória e simulam o armazenamento do Worker, o relógio, WebAuthn, Web Push, a API Cloudflare e os comandos externos. A suíte também executa o Worker no Miniflare. Nenhuma dessas verificações requer credenciais de produção.
+
+O teste de ponta a ponta gera credenciais efêmeras e exercita o protocolo do Service Binding com dois autenticadores WebAuthn virtuais. Ele cria `alertas`, concede e revoga acesso, testa disputas de leitura, recibos e expiração. Não precisa do checkout do aplicativo. Para testes manuais, use secrets descartáveis em `.dev.vars` e `npm run dev --silent`. Acesse `http://localhost:8787` ou defina a porta com `-- --port 8788`. Encerre com Ctrl+C para ver o resumo. O terminal `scripts/mailbox.js` usa o domínio de produção.
 
 ## Worker e Durable Object
 
-A conta Cloudflare precisa ter acesso aos dois Workers e aos domínios indicados. Faça login com `npx wrangler login` ou configure as credenciais de deploy do Wrangler no ambiente de implantação. Revise [wrangler.jsonc](../wrangler.jsonc) e execute `npm run deploy`. Cadastre as [credenciais](#credenciais) no Worker `private-topic`.
+A conta Cloudflare precisa ter acesso aos dois Workers e aos domínios indicados. Faça login com `npx wrangler login` ou configure as credenciais de deploy do Wrangler no ambiente de implantação. Revise [wrangler.jsonc](../wrangler.jsonc) e execute `npm run deploy --silent`. Cadastre as [credenciais](#credenciais) no Worker `private-topic`.
 
 A primeira implantação usa a migração `v1` com `new_sqlite_classes` para a classe `Mailbox`. Preserve o histórico das migrações. O binding `MAILBOX` seleciona a caixa pelo valor de `READER_ORIGIN`, que também define a origem WebAuthn. Mudar esse domínio seleciona outra caixa e exige nova vinculação.
 
