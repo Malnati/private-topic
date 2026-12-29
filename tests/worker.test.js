@@ -269,3 +269,39 @@ test("SQLite survives a restart and a different reader origin opens an isolated 
     }
   }
 });
+
+test("unlinked devices and malformed IDs cannot read, register push, or confirm receipts", async () => {
+  for (const device of ["0".repeat(32), "wrong-id"]) {
+    for (const action of [
+      "read",
+      "subscribe",
+      "unsubscribe",
+      "confirm",
+      "ack",
+      "delete",
+    ]) {
+      const r = await post(pwa, "/vault/" + action, {
+        device,
+        id: "1".repeat(32),
+        proof: "bad",
+        receipt: "bad",
+        token: "bad",
+      });
+      assert.equal(r.status, 403, action);
+      assert.deepEqual(Object.keys(await r.json()), ["error"]);
+    }
+    for (const action of ["approve", "revoke", "test"]) {
+      assert.equal(
+        (await post(api, "/admin/" + action, { device }, admin)).status,
+        403,
+        action,
+      );
+    }
+    assert.deepEqual(
+      await (
+        await post(api, "/admin/receipt", { device, id: "1".repeat(32) }, admin)
+      ).json(),
+      { opened: false },
+    );
+  }
+});

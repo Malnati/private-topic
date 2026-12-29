@@ -279,3 +279,61 @@ test("invalid or ambiguous publisher entries cannot be granted by an administrat
     assert.equal(api.run.mock.callCount(), 0);
   }
 });
+
+test("reusing an old name follows its new policy and disabled topics preserve pending copies", async (t) => {
+  const { generateKeyPairSync } = await import("node:crypto");
+  const { open, db, ctx } = local(t),
+    box = open();
+  const spki = generateKeyPairSync("rsa", { modulusLength: 2048 })
+    .publicKey.export({ format: "der", type: "spki" })
+    .toString("base64");
+  for (const device of ["a", "b"]) {
+    db.prepare("INSERT INTO devices(id,spki) VALUES(?,?)").run(
+      device,
+      device === "a" ? spki : null,
+    );
+  }
+  const name = "security";
+  const grant = { ...initial, name, publisherIds: ["monitoramento"] };
+  assert.equal((await manage(box, "create", grant)).status, 201);
+  const send = (id) => box.run("publish", name, { text: "value" }, id);
+  for (const id of ["infraestrutura", "unknown"])
+    assert.equal((await send(id)).status, 403);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM copies").get().n, 0);
+  assert.equal(ctx.waitUntil.mock.callCount(), 0);
+  // Invalid encryption key on one device must not leave a partial delivery.
+  assert.notEqual((await send("monitoramento")).status, 201);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM copies").get().n, 0);
+  db.exec("DELETE FROM devices WHERE id='b'");
+  const message = await send("monitoramento");
+  assert.equal(message.status, 201);
+  await manage(box, "update", {
+    name,
+    enabled: false,
+    once: true,
+    ttlSeconds: 1,
+  });
+  assert.equal((await send("monitoramento")).status, 403);
+  const { id, expires } = message.body;
+  for (let i = 0; i < 2; i++) {
+    const result = await box.read("a", id);
+    assert.equal(result.expires, expires);
+    assert.ok(result.deletion);
+  }
+  await assert.rejects(box.read("b", id), { status: 403 });
+  await assert.rejects(box.read("a", "unknown"), { status: 403 });
+  await manage(box, "disable", { name: "private" });
+  const trial = await box.run("admin", "test", { device: "a" });
+  assert.equal(trial.status, 201);
+  const copy = db.prepare("SELECT * FROM copies WHERE id=?").get(trial.body.id);
+  assert.equal(copy.once, 1);
+  assert.equal(copy.topic, "private");
+  assert.equal(copy.expires - copy.created, 120);
+  for (const device of ["b", "unknown"])
+    assert.equal((await box.run("admin", "test", { device })).status, 403);
+  const read = await box.read("a", trial.body.id);
+  assert.equal(read.test, true);
+  assert.equal(read.deletion, null);
+  for (const device of ["a", "b"])
+    await assert.rejects(box.read(device, trial.body.id), { status: 403 });
+});

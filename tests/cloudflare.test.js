@@ -101,3 +101,16 @@ test("failed activation and temporary API errors never leave test secrets active
     assert.notEqual(state.active, "temp");
   }
 });
+test("edge readiness requires successive authenticated responses and bounds failed attempts", async () => {
+  const { waitForAccess } = await import("../scripts/test-cloudflare.js");
+  const sleep = mock.fn(async () => {});
+  const statuses = [403, 200, 403, 200, 200, 200, 200, 200, 200, 200, 200];
+  const probe = mock.fn(async () => statuses.shift() ?? 200);
+  await waitForAccess(probe, sleep);
+  assert.ok(probe.mock.callCount() >= 8);
+  assert.ok(
+    sleep.mock.calls.reduce((ms, c) => ms + c.arguments[0], 0) >= 90000,
+  );
+  for (const code of [403, 500])
+    await assert.rejects(waitForAccess(async () => code, sleep));
+});

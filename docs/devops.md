@@ -20,25 +20,72 @@ O Worker do aplicativo encaminha `/reader.json` e `/vault/*` pelo Service Bindin
 
 ## Credenciais
 
-No painel da Cloudflare, abra **Workers & Pages → private-topic → Settings → Variables and Secrets**. Adicione os dois valores abaixo como **Secret** e publique a alteração. Use um gerador de senhas para criar valores aleatórios independentes. Uma opção é executar `openssl rand -hex 32` uma vez para cada token em um terminal privado.
+No painel **Workers & Pages → private-topic → Settings → Variables and Secrets**, cadastre os dois valores abaixo como **Secret**. Para executar o [teste com credenciais temporárias](#verificação), faça isso somente após o teste.
 
-| Secret | Conteúdo |
-| --- | --- |
-| `ADMIN_TOKEN` | Um token de administração, sem aspas. Permite emitir convites, aprovar, testar e revogar aparelhos. |
-| `PUBLISHERS` | Uma lista JSON com um token exclusivo por publicador e os tópicos permitidos para cada um. |
-
-Exemplo de `PUBLISHERS` para duas aplicações. Substitua os dois marcadores antes de salvar.
+- `ADMIN_TOKEN` autoriza apenas administração de tópicos e aparelhos.
+- `PUBLISHERS` é uma lista JSON de identidades. Apenas os IDs entram nas permissões da caixa. No exemplo abaixo, substitua os marcadores antes de salvar.
 
 ```json
 [
-  {"token":"<token-do-deploy>","topics":["deploy"]},
-  {"token":"<token-da-aplicacao>","topics":["application","grafana","security","recovery"]}
+  {"id":"monitoramento","token":"<token-exclusivo-de-monitoramento>"},
+  {"id":"infraestrutura","token":"<token-exclusivo-de-infraestrutura>"}
 ]
 ```
 
-Os tokens devem ter de 32 a 256 caracteres ASCII visíveis, sem espaços. Use um valor diferente para cada entrada. Para restringir ou revogar um publicador, edite a lista, preserve as demais entradas e publique a nova configuração. Sem uma credencial válida, a operação correspondente fica bloqueada.
+Gere cada token com um gerador criptográfico, por exemplo `openssl rand -hex 32`. São aceitos 32 a 256 caracteres ASCII visíveis, sem espaços. IDs únicos e estáveis seguem `^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`. Não reutilize IDs de integrações antigas. Rotacione o token mantendo o ID para preservar as permissões. Um token repetido, inclusive o administrativo, é recusado.
 
-Guarde o token de administração somente no terminal do operador. Entregue a cada publicador apenas o seu token. O nome `PRIVATE_TOPIC_TOKEN` nos exemplos é uma variável local do publicador. As credenciais da conta Cloudflare são exclusivas da implantação. Nunca envie tokens ao navegador, ao Git ou a registros de execução.
+O Worker verifica o Bearer e repassa à caixa a identidade verificada. O corpo e os cabeçalhos do cliente não selecionam o ID. O cadastro de uma nova credencial exige atualizar o secret. Criar tópicos, alterar políticas e conceder ou revogar acesso de IDs existentes são operações imediatas, sem deploy.
+
+Defina as variáveis nos terminais privados correspondentes. O administrador usa apenas `ADMIN_TOKEN`. Cada publicador usa somente seu `PUBLISHER_TOKEN`. Use um gerenciador de segredos ou `read -rs`, sem rastreamento de comandos. Nunca salve tokens no repositório nem os envie ao leitor.
+
+## Administrar tópicos
+
+Na primeira abertura de cada caixa, a caixa recebe um único tópico com a seguinte configuração.
+
+```json
+{"name":"private","ttlSeconds":86400,"once":false,"enabled":true,"publisherIds":[]}
+```
+
+O nome imutável segue `^[a-z][a-z0-9_-]{0,63}$`. Os nomes `admin` e `vault` são reservados. O TTL é inteiro, de 1 a 86.400 segundos inclusive. O limite de um dia restringe a permanência das cópias. Use booleanos JSON em `once` e `enabled`. A criação exige exatamente os cinco campos. A atualização exige `name` e ao menos uma alteração. IDs devem existir no secret e não se repetir. Uma lista nova substitui a anterior. Omitir a lista preserva as permissões. Uma lista vazia bloqueia todos os envios comuns.
+
+Em Bash, configure o terminal administrativo uma vez. O exemplo passa o cabeçalho por entrada padrão para manter o token fora da lista de processos.
+
+```bash
+export PRIVATE_TOPIC_URL=https://private-topic.aneety.com
+read -rs -p 'Token administrativo ' ADMIN_TOKEN
+echo
+export ADMIN_TOKEN
+admin_post() {
+  printf 'Authorization: Bearer %s\n' "$ADMIN_TOKEN" |
+    curl --fail-with-body -sS -X POST "$PRIVATE_TOPIC_URL/admin/$1" \
+      -H @- -H 'Content-Type: application/json' --data-binary "$2"
+}
+```
+
+### Liberar a primeira publicação
+
+Provisione `monitoramento` em `PUBLISHERS`, [aprove um aparelho](#terminal-privado) e autorize o ID em `private`. Consulte a lista antes de substituir permissões.
+
+```bash
+admin_post topics/list '{}'
+admin_post topics/update '{"name":"private","publisherIds":["monitoramento"]}'
+```
+
+### Cadastrar e configurar
+
+```bash
+admin_post topics/create '{"name":"alertas","ttlSeconds":300,"once":true,"enabled":true,"publisherIds":["monitoramento"]}'
+admin_post topics/list '{}'
+admin_post topics/update '{"name":"alertas","ttlSeconds":600,"once":false,"publisherIds":["monitoramento","infraestrutura"]}'
+admin_post topics/disable '{"name":"alertas"}'
+admin_post topics/update '{"name":"alertas","enabled":true}'
+# Revogue monitoramento e preserve infraestrutura
+admin_post topics/update '{"name":"alertas","publisherIds":["infraestrutura"]}'
+# Bloqueie todos os publicadores
+admin_post topics/update '{"name":"alertas","publisherIds":[]}'
+```
+
+`POST /admin/topics/list` devolve `{"topics":[...]}` com as políticas e os IDs autorizados. As demais operações de tópicos retornam `{"ok":true}`. Desativar impede novas publicações. As mensagens pendentes mantêm o vencimento e o modo de leitura originais. Reativar preserva as permissões ainda cadastradas.
 
 ## Terminal privado
 
@@ -58,51 +105,71 @@ Peça ao destinatário que siga o [guia de vinculação](uso.md#vincular-o-apare
 | `node scripts/mailbox.js pair` | Gera um convite e invalida o código anterior. |
 | `node scripts/mailbox.js list` | Lista os identificadores e o estado de cada aparelho. |
 | `node scripts/mailbox.js approve ID` | Aprova um cadastro confirmado pelo PWA. Digite novamente o ID quando solicitado. |
-| `node scripts/mailbox.js test ID` | Envia um teste ao aparelho selecionado e aguarda o recibo por até 60 segundos. |
+| `node scripts/mailbox.js test ID` | Envia um teste ao aparelho selecionado e aguarda o recibo por até 120 segundos. |
 | `node scripts/mailbox.js revoke ID` | Revoga o aparelho, remove suas cópias e cancela convites e cadastros pendentes da caixa. |
 
 Substitua `ID` pelos 32 caracteres sem espaços. Ao sair, execute `unset ADMIN_TOKEN`. A caixa aceita até 12 aparelhos, incluindo os pendentes. As entregas anteriores ao cadastro não são copiadas para o novo aparelho.
 
-## Publicar mensagens
+### Operar aparelhos com curl
 
-Envie um POST para `https://private-topic.aneety.com/TÓPICO`. O corpo deve conter de 1 a 16.384 bytes de texto UTF-8. Use `text/plain` e o token de publicação no cabeçalho. O exemplo lê o texto da entrada padrão.
+Use a mesma função `admin_post`, em ambiente privado. O convite é confidencial. Antes de aprovar, aguarde a confirmação do aparelho e compare o identificador. Execute a revogação apenas quando quiser remover o aparelho.
 
 ```bash
-printf '%s' 'Implantação concluída.' | curl --fail-with-body --silent --show-error \
-  -H "Authorization: Bearer $PRIVATE_TOPIC_TOKEN" \
-  -H 'Content-Type: text/plain; charset=utf-8' \
-  --data-binary @- https://private-topic.aneety.com/deploy
+admin_post pair '{}'
+admin_post list '{}'
+read -r -p 'ID confirmado do aparelho ' DEVICE_ID
+admin_post approve "{\"device\":\"$DEVICE_ID\"}"
+admin_post test "{\"device\":\"$DEVICE_ID\"}"
+read -r -p 'ID retornado pelo teste ' MESSAGE_ID
+admin_post receipt "{\"device\":\"$DEVICE_ID\",\"id\":\"$MESSAGE_ID\"}"
+# Somente para revogar
+admin_post revoke "{\"device\":\"$DEVICE_ID\"}"
+unset ADMIN_TOKEN
 ```
 
-| Caminho | Validade | Abertura |
-| --- | --- | --- |
-| `/security` | 60 segundos | Leitura única na caixa |
-| `/recovery` | 60 segundos | Leitura única na caixa |
-| `/application`, `/deploy`, `/grafana` | 60 segundos | Releitura e exclusão por aparelho |
+`/admin/test` cria uma entrega `private` exclusiva para o aparelho escolhido, com leitura única e 120 segundos de validade, mesmo com o tópico desativado ou sem publicadores. `/admin/receipt` informa `opened` após o leitor devolver a prova de abertura.
 
-HTTP 201 retorna `id` e `expires`, em segundos Unix, após gravar as cópias cifradas. O aviso é enviado separadamente. Uma nova publicação gera outra entrega, mesmo que o texto seja igual.
+## Publicar mensagens
 
-| HTTP | O que verificar |
+No terminal do publicador, use o ID autorizado na [primeira publicação](#liberar-a-primeira-publicação). A rota `POST /{topico}` aceita de 1 a 16.384 bytes UTF-8 e exige `text/plain`. Não há criação automática.
+
+```bash
+export PRIVATE_TOPIC_URL=https://private-topic.aneety.com
+read -rs -p 'Token do publicador ' PUBLISHER_TOKEN
+echo
+TOPIC=private
+printf 'Authorization: Bearer %s\n' "$PUBLISHER_TOKEN" |
+  curl --fail-with-body -sS -X POST "$PRIVATE_TOPIC_URL/$TOPIC" \
+    -H @- -H 'Content-Type: text/plain' --data-binary 'Mensagem de monitoramento'
+unset PUBLISHER_TOKEN
+```
+
+Para publicar em `alertas`, use `TOPIC=alertas` enquanto o tópico estiver ativo e o ID autorizado. A resposta contém `id` e `expires` em segundos Unix. Ela confirma a gravação. O aviso Web Push é assíncrono.
+
+| HTTP | Resultado ou ação |
 | --- | --- |
-| 400 | Corpo vazio, UTF-8 inválido ou parâmetros na URL. |
-| 401 ou 403 | Token ausente, inválido, repetido ou sem permissão para o tópico. |
-| 404 | Nome do tópico, método ou domínio incorreto. |
-| 409 | Nenhum aparelho aprovado para receber a mensagem. |
-| 413 ou 415 | Tamanho do corpo ou tipo de conteúdo. |
-| 500 | Confira o JSON de `PUBLISHERS` e a configuração do Worker. |
+| 200 | Consulta, alteração, desativação ou comando administrativo concluído. |
+| 201 | Tópico, publicação ou teste criado. |
+| 400 | Confira os campos JSON, o TTL, os IDs, a codificação e a ausência de parâmetros na URL. |
+| 401 | Envie um Bearer no formato indicado. |
+| 403 | Confira o token, o papel, a permissão, a origem e o estado do tópico ou da entrega. |
+| 404 | Confira o método, a rota e o nome cadastrado. |
+| 409 | Consulte o tópico duplicado ou aprove um aparelho antes de publicar. |
+| 413 ou 415 | Reduza o corpo ou corrija o Content-Type. |
+| 500 | Confira o formato e a unicidade das credenciais e a configuração do Worker. |
 
 ## Preparação
 
-Use Node.js 22.19 ou superior e npm. Para o teste completo e a publicação do leitor, mantenha o checkout de [private-subscriber](https://github.com/Malnati/private-subscriber) ao lado deste repositório. Execute na raiz de `private-topic`.
+Use Node.js 22.19 ou superior, npm e Chromium. Execute na raiz de `private-topic`.
 
 ```bash
 npm ci
-npm test
-CHROMIUM=/usr/bin/chromium npm run test:pwa
+npm test --silent
+CHROMIUM=/usr/bin/chromium npm run test:e2e --silent
 npx wrangler deploy --dry-run
 ```
 
-O teste de integração usa o PWA compilado, dois autenticadores virtuais e um provedor de push simulado. O ambiente local usa SQLite do Miniflare e tokens temporários. Para testar o publicador manualmente, defina `ADMIN_TOKEN` e `PUBLISHERS` de teste em `.dev.vars` e execute `npm run dev`. Aponte o curl ao endereço local mostrado pelo Wrangler. O terminal administrativo deste projeto usa o domínio de produção.
+A suíte local usa SQLite, mocks do armazenamento, do envio de push e da API Cloudflare, além do Worker no Miniflare. O teste de ponta a ponta gera credenciais efêmeras e exercita o protocolo do Service Binding com dois autenticadores WebAuthn virtuais. Ele cria `alertas`, concede e revoga acesso, testa disputas de leitura, recibos e expiração. Não precisa do checkout do aplicativo. Para testes manuais, use secrets descartáveis em `.dev.vars` e `npm run dev`. O terminal `scripts/mailbox.js` usa o domínio de produção.
 
 ## Worker e Durable Object
 
@@ -112,11 +179,25 @@ A primeira implantação usa a migração `v1` com `new_sqlite_classes` para a c
 
 ### Armazenamento
 
-O Durable Object serializa as operações da caixa em SQLite. Ao publicar, o serviço processa o texto em memória, cifra cada cópia com AES-GCM e protege a chave com RSA-OAEP do aparelho. A leitura exige verificação do usuário por WebAuthn. O primeiro resgate de uma entrega de leitura única remove todas as cópias.
+O Durable Object `Mailbox` é a fonte de verdade da caixa. O Worker seleciona o objeto por origem e valida as credenciais. O objeto serializa as operações. Ele verifica a existência do tópico, o estado e a autorização no mesmo trecho crítico que grava a entrega. Um envio recusado não gera cópia nem aviso.
 
-Todas as mensagens, inclusive as de teste, expiram **60 segundos após a publicação**. A partir desse instante, a caixa bloqueia a leitura mesmo que o alarme de limpeza ainda não tenha executado.
+| Tabela SQLite | Dados e política |
+| --- | --- |
+| `topics` | `name` como chave primária, `ttlSeconds`, `once` e `enabled`. |
+| `topic_publishers` | Chave composta `(topic, publisherId)` com referência ao tópico. Guarda apenas IDs. |
+| `copies` | Uma linha por `(id, device)` com `topic`, `created`, `expires` absoluto, `once` e `envelope` cifrado. |
+| `devices` | Chaves públicas, estado da aprovação e inscrição Web Push por aparelho. |
+| `invite` e `challenge` | Convite e desafios WebAuthn com validade. |
+| `receipt` e `deletion` | Prova de abertura do teste e autorização de exclusão individual. |
 
-O serviço mantém os cadastros e inscrições até a revogação ou remoção. Valida a expiração durante as operações e agenda alarmes para limpar convites, desafios, cópias, recibos e autorizações de exclusão. A expiração lógica não garante eliminação imediata de cópias de recuperação da plataforma. Os bancos locais da versão anterior não são importados.
+As alterações de política e permissões são transacionais. A publicação protege o texto com AES-GCM e a chave com RSA-OAEP por aparelho. `once: true` consome todas as cópias na primeira abertura autorizada, inclusive em uma disputa entre aparelhos. Com `false`, a cópia pode ser reaberta e excluída individualmente. A consulta e a leitura verificam o vencimento mesmo antes da limpeza por alarme. A expiração lógica não garante remoção imediata de cópias de recuperação da plataforma.
+
+### Atualizar uma instalação existente
+
+1. Preserve `READER_ORIGIN`, `MAILBOX`, `VAPID_KEYS` e a migração `v1`. Prepare a troca das credenciais em uma janela de manutenção.
+2. Troque cada entrada `{"token":"…","topics":[...]}` por `{"id":"…","token":"…"}` no secret `PUBLISHERS`. Não mantenha `topics` no JSON. Publique o Worker atualizado com o novo formato. Credenciais antigas não recebem acesso automático.
+3. Ao abrir a caixa, a inicialização cria as tabelas ausentes e insere `private` somente se ele não existir. O registro de tópicos e as permissões sobrevivem a reinicializações. Não há importação de dados externos. Se a tabela antiga existir, o Worker adiciona `copies.once` uma vez. Apenas nessa etapa, as cópias pendentes de `security` e `recovery` recebem leitura única. As de `application`, `grafana` e `deploy` mantêm releitura. Todos os vencimentos são preservados.
+4. Consulte `topics/list` e conceda explicitamente acesso a `private`. Cadastre outros nomes pela API conforme necessário. Inclusive nos nomes reutilizados, vale a política escolhida para as novas mensagens.
 
 ## Web Push
 
@@ -134,18 +215,23 @@ node scripts/vapid.js | npx wrangler secret put VAPID_KEYS
 
 O [adaptador](../src/subscriber.js) roda no Worker `private-subscriber`. A [configuração do leitor](../wrangler.subscriber.jsonc) vincula `READER` à entrada `private-topic#Reader`. Os arquivos estáticos têm prioridade. O adaptador atende aos caminhos da API e devolve 404 para os demais caminhos sem arquivo.
 
-Para instalar a integração ou atualizar o PWA, confira o commit do checkout vizinho. Os comandos abaixo preparam os arquivos versionados em `.wrangler/subscriber` e publicam uma versão do Worker do leitor. Atualizações exclusivas do backend dispensam essa etapa.
-
-```bash
-git -C ../private-subscriber log -1 --oneline
-node scripts/prepare-subscriber.js
-npx wrangler deploy --config wrangler.subscriber.jsonc --dry-run
-npx wrangler versions upload --config wrangler.subscriber.jsonc
-```
-
-Confira a versão enviada e ative-a no painel **Deployments** de `private-subscriber`. Preserve o domínio do aplicativo, o Service Binding e o nome `private-subscriber-prod` do IndexedDB. Publicar apenas os arquivos estáticos sem o adaptador interrompe o acesso à API.
+O contrato de `/vault/status` mantém `topics` como lista de nomes e `items[].once` como booleano. A caixa inclui tópicos ativos e nomes com entregas válidas para aquele aparelho, mesmo que desativados. Nenhuma permissão é enviada ao leitor. O rótulo fixo de 60 segundos do leitor atual pode divergir do TTL configurado. Consulte a política do servidor para determinar o prazo. Esta atualização publica apenas o Worker `private-topic`.
 
 ## Verificação
+
+Para a validação real, use somente a caixa inicial vazia de `private-topic.aneety.com`, sem convites pendentes, aparelhos, `ADMIN_TOKEN` ou `PUBLISHERS`. Execute depois de publicar a versão atual e **antes de cadastrar as credenciais permanentes**. O teste opera no domínio real e troca temporariamente a versão ativa. Não o execute durante outro deploy. A credencial Cloudflare precisa gerenciar versões e deployments do Worker.
+
+```bash
+# Disponibilize CLOUDFLARE_API_TOKEN ou CLOUDFLARE_KEY pelo gerenciador de secrets.
+export CLOUDFLARE_ACCOUNT_ID='<id-da-conta>'
+CHROMIUM=/usr/bin/chromium npm run test:cloudflare --silent
+```
+
+O script recusa secrets de administração ou publicação existentes e uma versão pendente de ativação. Ele gera tokens aleatórios em memória, instala `ADMIN_TOKEN` e `PUBLISHERS` como secrets em uma versão temporária e prepara outra versão limpa. Aguarda 90 segundos e exige oito consultas administrativas consecutivas com sucesso para confirmar a propagação. Usa `private` para evitar deixar tópicos de teste. Durante a execução valida a política, a entrega em dois aparelhos virtuais, a leitura, o recibo, a revogação e a expiração, sem mudar a versão entre as operações. O teste restaura a política inicial e revoga os aparelhos de teste. Ao final, o script ativa a versão sem os secrets temporários. Não reative a versão temporária no histórico.
+
+Se o processo for interrompido, confira **Deployments** no painel. Ative a versão limpa previamente preparada caso a temporária ainda esteja em uso. Verifique a política de `private` e os aparelhos com credenciais administrativas próprias antes de liberar o uso. Nunca apague os dados da caixa para repetir o teste.
+
+Use estas consultas para conferir o leitor já conectado sem alterar configurações.
 
 ```bash
 url=https://private-subscriber.aneety.com
@@ -153,7 +239,7 @@ curl -fsS "$url/reader.json"
 curl -fsS "$url/vault/config" -H "Origin: $url" -H 'Content-Type: application/json' -d '{}'
 ```
 
-Confira `origin`, `rpId` e `storage` no primeiro retorno e a chave pública em `key` no segundo. O POST sem `Origin` deve devolver 403. Após configurar os tokens, vincule um aparelho de teste, confirme o recibo, publique uma mensagem fictícia em `deploy` e verifique o aviso com o aplicativo em segundo plano.
+Confira `origin`, `rpId` e `storage` no primeiro retorno e a chave pública em `key` no segundo. O POST sem `Origin` deve devolver 403.
 
 ## Limites do plano gratuito
 

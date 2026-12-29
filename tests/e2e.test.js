@@ -163,13 +163,6 @@ test("Worker E2E: two WebAuthn devices, permissions, policy snapshots, receipts,
       await mf?.dispose();
     }
   });
-  if (live) {
-    for (let i = 0; i < 15; i++) {
-      const response = await post(api, "/admin/topics/list", {}, key, reader);
-      if (response.ok) break;
-      await delay(1000);
-    }
-  }
   assert.deepEqual(await list(), [initial]);
   assert.deepEqual((await op("list")).devices, []);
   if (live) await update({ ...alertas, name });

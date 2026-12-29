@@ -8,6 +8,21 @@ const secretPath = "workers/workers/private-topic/versions/latest";
 const versions = (id) => [{ version_id: id, percentage: 100 }];
 const token = () => randomBytes(32).toString("hex");
 
+// The control plane may report 100% before all edge instances have switched.
+// Only probe a read-only endpoint. Never retry publishing or consuming a copy.
+export async function waitForAccess(probe, sleep = delay) {
+  await sleep(90000);
+  let consecutive = 0;
+  for (let attempt = 0; attempt < 40; attempt++) {
+    await sleep(2000);
+    const status = await probe();
+    if (status === 200) consecutive++;
+    else consecutive = 0;
+    if (consecutive >= 8) return;
+  }
+  throw new Error("Propagação incompleta");
+}
+
 export async function withTestSecrets(api, run) {
   const active = async () => {
     const deployment = (await api(worker + "/deployments")).deployments[0];
@@ -130,6 +145,23 @@ async function main() {
     return data.result;
   };
   await withTestSecrets(api, async (credentials) => {
+    await waitForAccess(async () => {
+      const response = await fetch(
+        "https://private-topic.aneety.com/admin/topics/list",
+        {
+          method: "POST",
+          redirect: "error",
+          signal: AbortSignal.timeout(10000),
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer " + credentials.ADMIN_TOKEN,
+          },
+          body: "{}",
+        },
+      );
+      await response.body?.cancel();
+      return response.status;
+    });
     const env = {
       ...process.env,
       ...credentials,
@@ -143,10 +175,14 @@ async function main() {
       { env, encoding: "utf8", timeout: 180000 },
     );
     if (result.status !== 0) {
-      const location = result.stdout?.match(
-        /tests\/e2e\.test\.js:\d+:\d+/,
-      )?.[0];
-      throw new Error(location ?? "");
+      const summary = result.stdout
+        ?.split("\n")
+        .find((line) => line.includes(" • "));
+      const error = new Error();
+      error.report =
+        summary?.split(" • ").slice(0, 2).join(" • ") ??
+        "Confira o limite de tempo e a instalação do Chromium.";
+      throw error;
     }
   });
 }
@@ -163,14 +199,14 @@ if (
     )
     .catch((error) => {
       const location =
-        /^(?:tests\/e2e\.test\.js:\d+:\d+|Cloudflare HTTP \d{3})$/.test(
+        /^(?:tests\/e2e\.test\.js:\d+:\d+|Cloudflare HTTP \d{3}|Propagação incompleta)$/.test(
           error.message,
         )
           ? error.message
           : "";
       console.error(
         "ERRO — Validação interrompida.",
-        location,
+        error.report ?? location,
         "Confira a conta, o Chromium e os deployments. Verifique se a versão ativa está sem secrets temporários e se a caixa voltou ao estado inicial antes de repetir.",
       );
       process.exitCode = 1;
