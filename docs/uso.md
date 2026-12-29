@@ -9,9 +9,9 @@ Abra a [Caixa Privada](https://private-subscriber.aneety.com) e confira o endere
 <img align="right" src="imagens/vincular.png" width="215" alt="Vincular aparelho no leitor protegido">
 
 1. Confira o domínio antes de abrir a caixa. No **iPhone ou iPad**, abra no Safari e use **Compartilhar → Adicionar à Tela de Início**. No **Android**, use **Instalar aplicativo** no menu do Chrome.
-2. Abra o app pelo ícone do sino. Se quiser configurar o servidor pela câmera, leia o [QR Code público](devops.md#operar-a-caixa-privada-no-cloudflare-workers). Depois, solicite o convite ao operador.
+2. Abra **Private Messagens** pelo ícone do sino. Libere a câmera e confirme a criação da chave de acesso ou use sua chave atual. Se quiser configurar o servidor pela câmera, leia o [QR Code público](devops.md#operar-a-caixa-privada-no-cloudflare-workers). Depois, solicite o convite ao operador.
 3. Toque na câmera e leia o QR Code ou digite os 32 caracteres em **Código do terminal**. O convite vence em **60 segundos**.
-4. No primeiro vínculo, toque em **Criar chave de acesso** e confirme com o PIN ou a biometria do aparelho. Nos demais, toque em **Vincular Provider**. Uma única passkey abre o aplicativo e as caixas vinculadas.
+4. Toque em **Vincular Provider**. Uma única passkey abre o aplicativo e as caixas vinculadas.
 5. Compare os oito grupos do identificador com o operador. Se todos coincidirem, aguarde a aprovação com o app aberto. O cadastro pendente vence em **cinco minutos**.
 
 Se os identificadores forem diferentes, interrompa a vinculação. Mantenha o convite e seu QR Code em sigilo. O operador nunca precisa do seu PIN.
