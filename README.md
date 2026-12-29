@@ -26,7 +26,7 @@
   </a>
 </p>
 
-Abra o link ou leia o QR Code na tela **Vincular aparelho**. Quando aparecer **Servidor configurado**, peça o convite ao operador para concluir a vinculação.
+Abra o link ou leia o QR Code pela câmera em **Providers**. Quando aparecer **Servidor configurado**, peça o convite ao operador para concluir a vinculação. O administrador pode [autorizar outros Providers](docs/devops.md#autorizar-outros-providers) para o mesmo PWA.
 
 ## Publicar uma mensagem
 

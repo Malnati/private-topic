@@ -262,3 +262,142 @@ test("real PWA, two virtual authenticators, isolated copies, one-time delivery a
     .waitFor({ timeout: 70000 });
   assert.equal(await second.page.locator("#deliveries button").count(), 0);
 });
+
+test("one installed reader pairs by QR with two independent local workers", async (t) => {
+  const firstServer = "https://private-topic.aneety.com";
+  const secondServer = "https://second.example.org";
+  const { api, second, pwa, mf } = await runtime({ secondServer });
+  t.after(() => mf.dispose());
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    serviceWorkers: "block",
+    viewport: { width: 390, height: 844 },
+  });
+  page.setDefaultTimeout(15000);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2",
+      transport: "internal",
+      hasUserVerification: true,
+      isUserVerified: true,
+      hasResidentKey: true,
+    },
+  });
+  await page.route("**/*", async (route) => {
+    const req = route.request(),
+      url = new URL(req.url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/reader.json" || url.pathname.startsWith("/vault/")) {
+      const response = await pwa.fetch(req.url(), {
+        method: req.method(),
+        headers: req.headers(),
+        body: req.postData() ?? undefined,
+      });
+      return route.fulfill({
+        status: response.status,
+        headers: Object.fromEntries(response.headers),
+        body: await response.text(),
+      });
+    }
+    return route.fulfill({
+      path: root + (url.pathname === "/" ? "/index.html" : url.pathname),
+    });
+  });
+  async function scan(value) {
+    const { default: QRCode } =
+      await import("qrcode-terminal/vendor/QRCode/index.js");
+    const qr = new QRCode(-1, 1);
+    qr.addData(value);
+    qr.make();
+    await page.evaluate((matrix) => {
+      navigator.mediaDevices.getUserMedia = async () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = (matrix.length + 8) * 8;
+        const ctx = canvas.getContext("2d");
+        const stream = canvas.captureStream(15);
+        const timer = setInterval(() => {
+          if (!stream.active) return clearInterval(timer);
+          ctx.fillStyle = "white";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.fillStyle = "black";
+          matrix.forEach((row, y) =>
+            row.forEach((dark, x) => {
+              if (dark) ctx.fillRect((x + 4) * 8, (y + 4) * 8, 8, 8);
+            }),
+          );
+        }, 60);
+        return stream;
+      };
+    }, qr.modules);
+    await page.click("#scan");
+  }
+  async function op(service, name, data = {}) {
+    const response = await post(service, "/admin/" + name, data, admin);
+    assert.ok(response.ok);
+    return response.json();
+  }
+  const group = (address) =>
+    page.locator('#deliveries article[data-provider="' + address + '"]');
+  await page.goto(origin);
+  for (const [service, address] of [
+    [api, firstServer],
+    [second, secondServer],
+  ]) {
+    await scan(address);
+    await page.locator("#pair-provider").filter({ hasText: address }).waitFor();
+    await scan((await op(service, "pair")).code);
+    await page.getByText("Código lido.", { exact: false }).waitFor();
+    await page.click("#pair");
+    await page.locator("#device:not(:empty)").waitFor();
+    const device = (await page.innerText("#device")).replaceAll(" ", "");
+    await page.waitForFunction(
+      () => document.getElementById("approval-hint").hidden === false,
+    );
+    const { devices } = await op(service, "list");
+    assert.equal(devices.length, 1);
+    assert.equal(devices[0].id, device);
+    assert.equal(devices[0].confirmed, 1);
+    await op(service, "approve", { device });
+    await group(address).locator("h3").waitFor();
+    await op(service, "topics/update", {
+      name: "private",
+      publisherIds: ["monitoramento"],
+    });
+    assert.equal(
+      (await post(service, "/private", "Origem " + address, publisher)).status,
+      201,
+    );
+  }
+  await page.reload();
+  await page.getByText("2 mensagens", { exact: true }).waitFor();
+  assert.equal(await page.locator("#provider-list button").count(), 2);
+  for (const address of [firstServer, secondServer]) {
+    await group(address).locator("button").click();
+    await page.locator("#message:not(:empty)").waitFor();
+    assert.equal(await page.innerText("#message"), "Origem " + address);
+    assert.equal(await page.innerText("#message-provider"), address);
+    await page.click("#clear");
+    await page.getByText("Mensagem excluída.", { exact: false }).waitFor();
+  }
+  await page
+    .getByText("Nenhuma mensagem disponível", { exact: true })
+    .waitFor();
+  await scan(secondServer);
+  await page.locator("#providers").waitFor();
+  assert.equal(await page.locator("#provider-list button").count(), 2);
+  await scan("https://unknown.example.org");
+  await page.getByText("QR Code inválido.", { exact: false }).waitFor();
+  await page.click("#cancel-scan");
+  assert.equal(await page.locator("#provider-list button").count(), 2);
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.click("#forget");
+  await page.getByText("Chave local apagada.", { exact: false }).waitFor();
+  await page.reload();
+  await group(firstServer).locator("h3").waitFor();
+  assert.equal(await group(secondServer).count(), 0);
+});
