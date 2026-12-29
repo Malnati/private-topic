@@ -7,6 +7,9 @@ export { Mailbox } from "./mailbox.js";
 
 const admin = new Set(["pair", "list", "approve", "revoke", "test", "receipt"]);
 const reader = new Set([
+  "app-start",
+  "app-finish",
+  "app-logout",
   "unlock",
   "session",
   "logout",
@@ -178,7 +181,14 @@ async function handle(request, env, internal) {
 
 // Only the subscriber's Service Binding can enter the reader protocol.
 export class Reader extends WorkerEntrypoint {
-  // RPC only. Neither operation is in the HTTP reader allowlist.
+  // RPC only. No identity exchange is in the HTTP reader allowlist.
+  async enrollment(origin, session) {
+    if (!origin || origin !== this.env.READER_ORIGIN) return { status: 403 };
+    return this.env.MAILBOX.getByName(origin).run("vault", "enrollment", {
+      session,
+    });
+  }
+
   async identity(origin, device, session) {
     if (
       !origin ||

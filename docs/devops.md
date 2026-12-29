@@ -193,6 +193,7 @@ O Durable Object `Mailbox` é a fonte de verdade da caixa. O Worker seleciona o 
 | `copies` | Uma linha por `(id, device)` com `topic`, `created`, `expires` absoluto, `once` e `envelope` cifrado. |
 | `devices` | Chaves públicas, estado da aprovação e inscrição Web Push por aparelho. |
 | `invite` e `challenge` | Convite, desafios WebAuthn e operações de uso único com validade. |
+| `app_access` | Desafios e autorizações temporárias para instalações sem vínculo. O alarme remove as entradas vencidas. |
 | `access_session` | Identificador do aparelho, resumo SHA-256 do token e vencimento. A revogação do aparelho remove a sessão. |
 | `receipt` e `deletion` | Prova de abertura do teste e autorização de exclusão individual. |
 
@@ -225,9 +226,11 @@ O contrato de `/vault/status` mantém `topics` como lista de nomes e `items[].on
 
 ### Autenticação de abertura
 
-Publique primeiro o Worker de tópicos e, em seguida, o leitor compatível. A tabela `access_session` é criada automaticamente sem substituir os vínculos. Para reverter, restaure as versões compatíveis dos dois Workers. Não apague as tabelas de aparelhos.
+Publique primeiro o Worker de tópicos e, em seguida, o leitor compatível. As tabelas `access_session` e `app_access` são criadas automaticamente sem substituir os vínculos. Para reverter, restaure as versões compatíveis dos dois Workers. Não apague as tabelas de aparelhos.
 
-- O PWA solicita um desafio em `/vault/unlock`. O serviço verifica a resposta em `/vault/session` com WebAuthn e exige verificação do usuário. A criação verificada da credencial também inicia uma sessão, que permite confirmar a persistência da chave enquanto a aprovação está pendente.
+- Antes do primeiro vínculo, `/vault/app-start` gera um desafio de uso único válido por 120 segundos e `/vault/app-finish` verifica a criação ou o uso da passkey. O leitor padrão mantém até 256 desafios e autorizações ativos. O cliente pode encerrar a autorização com `/vault/app-logout`.
+- A autorização de até 15 minutos permite apenas solicitar um novo vínculo em `/vault/enroll`. O adaptador consulta o leitor padrão por RPC e encaminha a identidade pública ao Provider autorizado. O destino exige convite, confirmação e aprovação. As credenciais de uma instalação sem vínculo não podem abrir uma caixa existente.
+- Com vínculo, o PWA solicita um desafio em `/vault/unlock`. O serviço verifica a resposta em `/vault/session` com WebAuthn e exige verificação do usuário. A criação verificada da credencial também inicia uma sessão, que permite confirmar a persistência da chave enquanto a aprovação está pendente.
 - Há uma sessão ativa por aparelho nesta caixa. O servidor emite um token aleatório de 32 bytes, armazena apenas o resumo e aplica validade absoluta de 900 segundos. Uma nova autenticação substitui a sessão anterior. O servidor exige uma sessão para listar os tópicos do aparelho.
 - O cliente envia o token em `X-Private-Session`. O leitor verifica a sessão ao preparar e ao concluir uma leitura ou alteração de avisos. A operação expira em 60 segundos e é consumida na primeira tentativa. A leitura continua exigindo aparelho aprovado e entrega válida. A API preserva também a verificação WebAuthn individual para operações assinadas.
 - O app descarta o token ao bloquear e solicita `/vault/logout`. Se o aparelho estiver offline, a sessão remota expira no prazo original. Nunca registre cabeçalhos de sessão, respostas WebAuthn ou corpos de entrega.

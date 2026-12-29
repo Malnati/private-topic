@@ -123,7 +123,8 @@ test("real PWA, two virtual authenticators, isolated copies, one-time delivery a
       }
       if (path === "/reader.json" || path.startsWith("/vault/")) {
         const headers = req.headers();
-        if (path.startsWith("/vault/")) selections.push(headers[header]);
+        if (path.startsWith("/vault/") && !path.startsWith("/vault/app-"))
+          selections.push(headers[header]);
         const r = await pwa.fetch(req.url(), {
           method: req.method(),
           headers,
@@ -141,6 +142,8 @@ test("real PWA, two virtual authenticators, isolated copies, one-time delivery a
       });
     });
     await page.goto(origin);
+    await page.locator("#pairing").waitFor();
+    assert.equal(await page.evaluate(() => window.passkeyCreations), 1);
     if (scanServer) {
       // Feed the actual SVG through the PWA camera and QR decoder.
       await page.evaluate(async () => {
@@ -279,7 +282,7 @@ test("real PWA, two virtual authenticators, isolated copies, one-time delivery a
     assert.match(n.headers.get("authorization"), /^vapid t=/);
     assert.equal(n.body.byteLength, 4096);
   }
-  assert.equal(await page.evaluate(() => window.passkeyPrompts), 0);
+  assert.equal(await page.evaluate(() => window.passkeyPrompts), 1);
   assert.equal(await second.page.evaluate(() => window.passkeyPrompts), 1);
   await op("revoke", { device });
   assert.deepEqual(
@@ -375,6 +378,9 @@ test("one installed reader pairs by QR with two independent local workers", asyn
   const group = (address) =>
     page.locator('#deliveries article[data-provider="' + address + '"]');
   await page.goto(origin);
+  await page.locator("#pairing").waitFor();
+  assert.equal(await page.evaluate(() => window.passkeyCreations), 1);
+  assert.deepEqual((await op(api, "list")).devices, []);
   for (const [service, address] of [
     [api, firstServer],
     [second, secondServer],

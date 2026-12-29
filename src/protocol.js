@@ -73,7 +73,7 @@ export async function begin(origin, spki, credential) {
       })
     : await generateRegistrationOptions({
         rpID,
-        rpName: "Caixa Privada",
+        rpName: "Private Messagens",
         userName: token(12),
         supportedAlgorithmIDs: algorithms,
         authenticatorSelection: { userVerification: "required" },

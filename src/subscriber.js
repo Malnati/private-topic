@@ -26,21 +26,23 @@ function readers(env) {
 
 // This exchange is the only path between Reader bindings. Neither the
 // source bearer nor client-supplied identity fields may reach the target.
-async function connect(request, source, target) {
+async function connect(request, source, target, enroll) {
   const origin = request.headers.get("Origin");
   if (
     !source ||
-    source === target ||
+    (!enroll && source === target) ||
     request.method !== "POST" ||
     new URL(request.url).search ||
     origin !== new URL(request.url).origin
   )
     return new Response(null, { status: 403 });
-  const grant = await source.identity(
-    origin,
-    request.headers.get("X-Private-Device"),
-    request.headers.get("X-Private-Session"),
-  );
+  const grant = enroll
+    ? await source.enrollment(origin, request.headers.get("X-Private-Session"))
+    : await source.identity(
+        origin,
+        request.headers.get("X-Private-Device"),
+        request.headers.get("X-Private-Session"),
+      );
   if (grant.status !== 200) return new Response(null, { status: grant.status });
   const clean = new Request(request.url, {
     method: "POST",
@@ -63,11 +65,15 @@ export default {
     const selected = request.headers.get(header) ?? server;
     const service = services.get(selected);
     if (!service) return new Response(null, { status: 403 });
-    if (path === "/vault/connect")
+    const enroll = path === "/vault/enroll";
+    if (enroll || path === "/vault/connect")
       return connect(
         request,
-        services.get(request.headers.get("X-Private-Source")),
+        enroll
+          ? env.READER
+          : services.get(request.headers.get("X-Private-Source")),
         service,
+        enroll,
       ).catch(
         () =>
           new Response(null, {

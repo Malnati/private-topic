@@ -19,6 +19,7 @@ const ok = { ok: true };
 const sessionSeconds = 900;
 const liveTables = [
   "access_session",
+  "app_access",
   "invite",
   "challenge",
   "copies",
@@ -35,6 +36,9 @@ export class Mailbox extends DurableObject {
         id TEXT PRIMARY KEY, spki TEXT UNIQUE, credential TEXT UNIQUE,
         verifier TEXT, counter INTEGER, pending INTEGER, proof TEXT,
         endpoint TEXT UNIQUE, subscription TEXT
+      );
+      CREATE TABLE IF NOT EXISTS app_access (
+        id TEXT PRIMARY KEY, kind TEXT NOT NULL, params TEXT NOT NULL, expires INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS access_session (
         device TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
@@ -366,6 +370,106 @@ export class Mailbox extends DurableObject {
     );
   }
 
+  // This isolated, bounded store holds only short challenges and enrollment
+  // grants. A credential presented by an unlinked client is never an account.
+  async appStart({ spki, identity }) {
+    check(typeof spki === "string" && spki.length <= 1024);
+    if (identity !== undefined) {
+      check(
+        typeof identity?.credential === "string" &&
+          /^[A-Za-z0-9_-]{1,1400}$/.test(identity.credential),
+      );
+      check(
+        typeof identity.key === "string" &&
+          /^[A-Za-z0-9+/]{1,1400}={0,2}$/.test(identity.key),
+      );
+      check(Number.isSafeInteger(identity.counter) && identity.counter >= 0);
+    }
+    check(
+      this.first("SELECT count(*) AS n FROM app_access WHERE expires>?", now())
+        .n < 256,
+      429,
+    );
+    const { challenge, reply } = await begin(
+      this.env.READER_ORIGIN,
+      spki,
+      identity?.credential,
+    );
+    const expires = now() + 120;
+    await this.schedule(expires);
+    this.sql.exec(
+      "INSERT INTO app_access VALUES(?, 'challenge', ?, ?)",
+      reply.id,
+      JSON.stringify({ challenge, spki, identity }),
+      expires,
+    );
+    return reply;
+  }
+
+  async appFinish({ id, response }) {
+    check(typeof id === "string");
+    const row = this.first(
+      "DELETE FROM app_access WHERE id=? AND kind='challenge' RETURNING params,expires",
+      id,
+    );
+    check(row && row.expires > now());
+    const { identity: saved, spki, challenge } = JSON.parse(row.params);
+    const proof = await verify(
+      this.env.READER_ORIGIN,
+      { challenge, spki, action: saved ? "unlock" : "pair" },
+      response,
+      saved && {
+        credential: saved.credential,
+        verifier: saved.key,
+        counter: saved.counter,
+      },
+    );
+    check(row.expires > now());
+    const { credential, key } = saved ?? proof;
+    const identity = { credential, key, counter: proof.counter };
+    const session = token();
+    const expires = now() + sessionSeconds;
+    await this.schedule(expires);
+    this.sql.exec(
+      "INSERT INTO app_access VALUES(?, 'enroll', ?, ?)",
+      await digest(session),
+      JSON.stringify(identity),
+      expires,
+    );
+    return {
+      device: await deviceId(credential, spki),
+      identity,
+      session,
+      expiresIn: sessionSeconds,
+    };
+  }
+
+  async enrollment(session, logout) {
+    check(
+      typeof session === "string" && /^[A-Za-z0-9_-]{43}$/.test(session),
+      401,
+    );
+    const hash = await digest(session);
+    if (logout) {
+      this.sql.exec(
+        "DELETE FROM app_access WHERE id=? AND kind='enroll'",
+        hash,
+      );
+      return ok;
+    }
+    const row = this.first(
+      "SELECT params,expires FROM app_access WHERE id=? AND kind='enroll' AND expires>?",
+      hash,
+      now(),
+    );
+    check(row, 401);
+    return {
+      ...JSON.parse(row.params),
+      expires: row.expires,
+      enrollOnly: true,
+    };
+  }
+
   // The gateway supplies the verified public credential via private RPC.
   // A successful exchange never replaces an existing device's passkey.
   async connect({ device, code, spki, identity }) {
@@ -373,6 +477,7 @@ export class Mailbox extends DurableObject {
     check(credential && key && Number.isSafeInteger(counter) && counter >= 0);
     check(Number.isSafeInteger(expires) && expires > now(), 401);
     if (device !== undefined) {
+      check(!identity.enrollOnly);
       check(typeof device === "string" && /^[a-f0-9]{32}$/.test(device));
       const row = this.unlockDevice(device);
       check(row.credential === credential && row.verifier === key, 409);
@@ -409,6 +514,13 @@ export class Mailbox extends DurableObject {
     )
       await this.requireSession(device, data.session);
     switch (action) {
+      case "app-start":
+        return this.appStart(data);
+      case "app-finish":
+        return this.appFinish(data);
+      case "enrollment":
+      case "app-logout":
+        return this.enrollment(data.session, action === "app-logout");
       case "identity": {
         const { expires } = await this.requireSession(device, data.session);
         const { credential, verifier, counter } = this.device(device);

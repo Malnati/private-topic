@@ -694,3 +694,120 @@ test("new provider requires a fresh invitation and local approval even with a ve
   assert.equal((await admin("approve", { device: grant.device })).status, 200);
   assert.equal((await vault("identity", grant)).body.expires, identity.expires);
 });
+
+test("app passkey registration and reopening before any invitation never create mailbox access", async (t) => {
+  const { vault, admin } = setup(t);
+  const start = await vault("app-start", { spki: keys.spki });
+  assert.equal(start.body.options.rpName, "Private Messagens");
+  assert.equal(start.status, 200);
+  assert.equal(keys.unwrap(start.body.sealed).toString(), "abc");
+  const finish = { id: start.body.id, response: assertion() };
+  const registered = await vault("app-finish", finish);
+  assert.equal(registered.status, 200);
+  assert.equal((await vault("app-finish", finish)).status, 403);
+  const { identity, session } = registered.body;
+  assert.deepEqual(identity, { credential: "YQ", key: "AQI=", counter: 0 });
+  assert.deepEqual((await admin("list")).body.devices, []);
+  assert.equal((await vault("identity", { device, session })).status, 401);
+  assert.equal((await vault("status", { device, session })).status, 401);
+  const again = await vault("app-start", { spki: keys.spki, identity });
+  assert.equal(again.body.options.allowCredentials[0].id, identity.credential);
+  const restored = await vault("app-finish", {
+    id: again.body.id,
+    response: assertion(),
+  });
+  assert.equal(restored.body.identity.counter, 1);
+  assert.notEqual(restored.body.session, session);
+  assert.equal(providers.verifyRegistrationResponse.mock.callCount(), 1);
+  assert.equal(providers.verifyAuthenticationResponse.mock.callCount(), 1);
+  assert.equal(
+    providers.verifyAuthenticationResponse.mock.calls[0].arguments[0]
+      .requireUserVerification,
+    true,
+  );
+});
+
+test("app challenges reject wrong keys, mismatched credentials, crossed requests and stale responses", async (t) => {
+  const { vault } = setup(t);
+  for (const data of [
+    { spki: "bad" },
+    { spki: keys.spki, identity: {} },
+    { spki: keys.spki, identity: { ...identity, counter: -1 } },
+  ])
+    assert.equal((await vault("app-start", data)).status, 403);
+  for (const failure of ["different", "cross", "late"]) {
+    const { id } = (await vault("app-start", { spki: keys.spki, identity }))
+      .body;
+    assert.ok(id);
+    if (failure === "late") t.mock.timers.tick(120000);
+    assert.equal(
+      (
+        await vault("app-finish", {
+          id,
+          response: assertion(failure === "different" ? "Yg" : "YQ", {
+            crossOrigin: failure === "cross",
+          }),
+        })
+      ).status,
+      403,
+    );
+    assert.equal(
+      (await vault("app-finish", { id, response: assertion() })).status,
+      403,
+    );
+  }
+});
+
+test("first enrollment requires a live app grant, valid invitation and approval even with a matching device", async (t) => {
+  const { vault, admin, add } = setup(t);
+  add();
+  const { id } = (await vault("app-start", { spki: other.spki })).body;
+  const { session } = (
+    await vault("app-finish", { id, response: assertion("Yg") })
+  ).body;
+  const grant = (await vault("enrollment", { session })).body;
+  assert.equal(grant.enrollOnly, true);
+  assert.equal(
+    (
+      await vault("connect", {
+        identity: { ...grant, credential: "YQ" },
+        device,
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (await vault("connect", { identity: grant, spki: other.spki, code: "bad" }))
+      .status,
+    403,
+  );
+  const { code } = (await admin("pair")).body;
+  const result = await vault("connect", {
+    identity: grant,
+    spki: other.spki,
+    code,
+  });
+  assert.equal(result.status, 200);
+  const linked = JSON.parse(other.decrypt(result.body.envelope));
+  assert.equal((await vault("read", linked)).status, 403);
+  assert.equal((await vault("app-logout", { session })).status, 200);
+  assert.equal((await vault("enrollment", { session })).status, 401);
+});
+
+test("unlinked sessions expire without allocating devices or consuming existing invitations", async (t) => {
+  const { vault, admin, box } = setup(t);
+  const { code } = (await admin("pair")).body;
+  const { id } = (await vault("app-start", { spki: keys.spki })).body;
+  const { session } = (await vault("app-finish", { id, response: assertion() }))
+    .body;
+  assert.equal((await vault("enrollment", { session })).status, 200);
+  assert.equal(
+    (await vault("enrollment", { session: "x".repeat(43) })).status,
+    401,
+  );
+  assert.equal((await vault("pair", { spki: other.spki, code })).status, 200);
+  t.mock.timers.tick(900000);
+  assert.equal((await vault("enrollment", { session })).status, 401);
+  await box.alarm();
+  assert.equal(box.first("SELECT count(*) AS n FROM app_access").n, 0);
+});

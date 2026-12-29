@@ -101,6 +101,9 @@ test("reader discovery, optional VAPID key and invalid configuration never call 
 });
 
 for (const action of [
+  "app-start",
+  "app-finish",
+  "app-logout",
   "unlock",
   "session",
   "logout",
@@ -534,4 +537,61 @@ test("the gateway does not expose a service exception or fall back to a differen
     assert.equal(await response.text(), "");
     assert.equal(second.run.mock.callCount(), 0);
   }
+});
+
+test("only the default Reader can attest an enrollment grant, including when the target is itself", async () => {
+  const first = gateway(),
+    second = gateway(),
+    extra = "https://more.example";
+  const env = {
+    READER: first.reader,
+    READER_TWO: second.reader,
+    TOPIC_PROVIDERS: { [extra]: "READER_TWO" },
+  };
+  const session = "s".repeat(43),
+    identity = { enrollOnly: true, credential: "YQ", expires: 1800000010 };
+  first.run.mock.mockImplementation((_, action) => ({
+    status: 200,
+    body: action === "enrollment" ? identity : {},
+  }));
+  const send = (address, token = session, from = origin) =>
+    subscriber.fetch(
+      new Request(origin + "/vault/enroll", {
+        method: "POST",
+        headers: {
+          Origin: from,
+          [header]: address,
+          "Content-Type": "application/json",
+          "X-Private-Source": extra,
+          "X-Private-Session": token,
+        },
+        body: JSON.stringify({
+          identity: { enrollOnly: false },
+          code: "example",
+          spki: "key",
+        }),
+      }),
+      env,
+    );
+  for (const address of [server, extra]) {
+    assert.equal((await send(address)).status, 200);
+    assert.deepEqual(
+      (address === server ? first : second).run.mock.calls
+        .at(-1)
+        .arguments.slice(0, 3),
+      ["vault", "connect", { identity, code: "example", spki: "key" }],
+    );
+  }
+  assert.equal(
+    (await send(extra, session, "https://other.example")).status,
+    403,
+  );
+  assert.equal((await send("https://other.example")).status, 403);
+  assert.equal(
+    (await post(first.vault, "/vault/enrollment", { session })).status,
+    404,
+  );
+  first.run.mock.mockImplementation(() => ({ status: 401, body: {} }));
+  assert.equal((await send(extra, "bad")).status, 401);
+  assert.equal(second.run.mock.callCount(), 1);
 });
