@@ -12,12 +12,12 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self'; script-src-attr 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self'; worker-src 'self'"
     />
-    <script defer src="./policy.js"></script>
-    <title>Notifications · Leitor ntfy</title>
+    <link rel="manifest" href="./app.webmanifest" />
+    <title>Notifications</title>
     <link rel="apple-touch-icon" href="./icon-180.png" />
     <link rel="icon" href="./icon.svg" />
     <link rel="stylesheet" href="./style.css" />
-    <script type="module" src="./app.js"></script>
+    <script type="module" src="./admin.js"></script>
   </head>
   <body>
     <header>
@@ -28,169 +28,141 @@
     </header>
     <main class="wrap">
       <section class="intro">
-        <div class="eyebrow">LEITOR NTFY</div>
-        <h1 id="heading">Assinar tópico</h1>
-        <p id="description">
-          Confira o destino do QR Code e conecte seu dispositivo.
-        </p>
-      </section>
-      <noscript>Ative o JavaScript para abrir a assinatura.</noscript>
-      <div id="invalid" hidden role="alert">
-        [ERRO] Link de assinatura inválido. Leia novamente o QR Code em Meus
-        tópicos.
-      </div>
-      <div id="picker" hidden>
-        <div id="alternatives">
-          <section class="card">
-            <h2>Abrir um link</h2>
-            <form id="import" method="post" autocomplete="off">
-              <label for="link">Link do tópico ou convite de uso único</label>
-              <input
-                type="password"
-                id="link"
-                placeholder="Cole o link recebido"
-                maxlength="500"
-                autocomplete="off"
-                required
-              />
-              <button class="primary">Abrir link</button>
-            </form>
-          </section>
-          <section class="card">
-            <h2>Conectar manualmente</h2>
-            <form id="pick" method="post" autocomplete="off">
-              <label for="host">Servidor ntfy</label>
-              <select id="host" required>
-                <option value="">Selecione o servidor</option>
-              </select>
-              <label for="channel">Tópico</label>
-              <input
-                id="channel"
-                autocapitalize="none"
-                spellcheck="false"
-                maxlength="64"
-                placeholder="Nome do tópico"
-                required
-              />
-              <button class="quiet">Continuar</button>
-            </form>
-          </section>
-        </div>
-      </div>
-      <section id="destination" hidden>
-        <label for="server">Servidor</label
-        ><input id="server" type="url" readonly />
-        <label for="topic">Tópico</label><input id="topic" readonly />
-      </section>
-      <aside id="ios" hidden>
-        <b>Receba avisos no iPhone</b>
+        <div class="eyebrow">ACESSO PRIVADO</div>
+        <h1>Leitor protegido</h1>
         <p>
-          No Safari, toque em Compartilhar → Adicionar à Tela de Início. Abra
-          pelo ícone e ative os avisos. Requer iOS 16.4 ou posterior.
+          Cada leitura exige sua chave de acesso. O conteúdo desaparece ao sair
+          ou após 30 segundos.
         </p>
-      </aside>
-      <section class="card" id="active" hidden>
-        <h2>Avisos neste dispositivo</h2>
-        <p id="subscribed"></p>
-        <button class="quiet" id="remove">Cancelar assinatura</button>
       </section>
-      <section class="card" id="access" hidden>
-        <div id="arrival" hidden>
-          <h2>Convite de leitura</h2>
-          <p>
-            Confira o servidor e o tópico. Este convite vale por 10 minutos e só
-            pode ser usado uma vez.
-          </p>
-          <div id="copy-incoming" hidden>
-            <p>
-              Para receber avisos no iPhone, copie o convite antes de instalar.
-              Depois, abra pelo ícone, toque em “Outro tópico” e cole o convite
-              antes de se conectar.
-            </p>
-            <button type="button" class="quiet" id="copy-arrival">
-              Copiar convite
+      <p id="feedback" role="status" aria-live="polite"></p>
+      <section class="card" id="pairing" hidden>
+        <h2>Vincular aparelho</h2>
+        <p>
+          Instale o app e abra pelo ícone. No iPhone, use Compartilhar e
+          Adicionar à Tela de Início no Safari. No Android, use Instalar
+          aplicativo no Chrome.
+        </p>
+        <p>
+          📱 Abra o terminal privado. Leia o QR ou digite o mesmo código em até
+          60 segundos.
+        </p>
+        <label for="code">Código do terminal</label>
+        <input
+          id="code"
+          type="password"
+          maxlength="32"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+        />
+        <button class="primary" id="pair">Criar chave de acesso</button>
+      </section>
+      <section class="card" id="reader" hidden>
+        <h2>Caixa privada</h2>
+        <p id="message-count" role="status"></p>
+        <div id="inbox" hidden>
+          <div class="message-actions">
+            <h3>Mensagem privada</h3>
+            <button
+              id="copy-message"
+              type="button"
+              aria-label="Copiar"
+              title="Copiar"
+            >
+              <svg
+                aria-hidden="true"
+                width="21"
+                height="21"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linejoin="round"
+              >
+                <rect x="8" y="8" width="13" height="13" rx="2" />
+                <path
+                  d="M5 16H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v1"
+                />
+              </svg>
+            </button>
+          </div>
+          <p id="message" translate="no"></p>
+          <div class="message-actions">
+            <span id="copy-result" role="status"></span>
+            <button
+              id="clear"
+              type="button"
+              aria-label="Excluir"
+              title="Excluir"
+            >
+              <svg
+                aria-hidden="true"
+                width="21"
+                height="21"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path
+                  d="M3 6h18M9 6V3h6v3M5 6l1 14a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-14M10 10v8m4-8v8"
+                />
+              </svg>
             </button>
           </div>
         </div>
-        <form id="connect" method="post" autocomplete="off">
-          <div id="manual">
-            <h2>Credencial do dispositivo</h2>
-            <p>
-              Consulte <b>Meus tópicos</b> no painel Notifications. Use os dados
-              de leitura deste servidor.
-            </p>
-            <label for="user">Usuário do dispositivo</label>
-            <input
-              id="user"
-              autocorrect="off"
-              autocapitalize="none"
-              spellcheck="false"
-              autocomplete="off"
-              required
-              maxlength="128"
-            />
-            <label for="password">Senha do dispositivo</label>
-            <input
-              id="password"
-              type="password"
-              autocomplete="off"
-              required
-              maxlength="256"
-            />
-          </div>
-          <button class="primary" id="submit" disabled>
-            Conectar ao tópico
-          </button>
-        </form>
-        <small
-          >A sessão de leitura termina quando você sai. As notificações ativadas
-          continuam até o cancelamento.</small
-        >
+        <div id="deliveries"></div>
+        <template id="message-row">
+          <li>
+            <button type="button">
+              <svg
+                aria-hidden="true"
+                width="21"
+                height="21"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linejoin="round"
+              >
+                <rect x="2" y="4.5" width="20" height="15" rx="3" />
+                <path d="m3 6 9 7 9-7" />
+              </svg>
+              <span><time></time><small></small></span>
+              <svg
+                aria-hidden="true"
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+              >
+                <path d="m6 3 5 5-5 5" />
+              </svg>
+            </button>
+          </li>
+        </template>
       </section>
-      <section class="card" id="connected" hidden>
-        <h2>Leitura ao vivo</h2>
-        <p id="stream" role="status"></p>
-        <div id="push" hidden>
-          <label class="check"
-            ><input type="checkbox" id="preview" />Exibir mensagens e códigos
-            nos avisos, inclusive na tela bloqueada</label
-          >
-          <button id="enable" class="primary">Ativar notificações</button>
-        </div>
-        <p id="capability"></p>
-        <button id="disconnect" class="quiet">Encerrar leitura ao vivo</button>
-      </section>
-      <section class="card" id="share" hidden>
-        <h2>Conectar outro dispositivo</h2>
-        <p>
-          O convite permite ler este tópico e ativar avisos. Envie apenas para
-          quem deve receber as mensagens.
+      <section class="card" id="settings" hidden>
+        <h2>Avisos</h2>
+        <p id="push-info" role="status">
+          🔔 Verificando os avisos deste aparelho…
         </p>
-        <button class="quiet" id="generate">Gerar QR Code e convite</button>
-        <div id="code" hidden>
-          <div id="qr"></div>
-          <small>Uso único · Válido por 10 minutos</small>
-          <button class="primary" id="copy">Copiar convite</button>
-        </div>
       </section>
-      <button class="quiet" id="change" hidden>Outro tópico</button>
-      <p id="feedback" role="status" aria-live="polite"></p>
-      <section id="inbox" hidden class="card">
-        <h2>Última mensagem</h2>
-        <time id="time"></time>
-        <h3 id="title"></h3>
-        <p id="message"></p>
-        <button class="quiet" id="clear">Limpar mensagem</button>
+      <section class="card" id="identity" hidden>
+        <h3>Identificador do aparelho</h3>
+        <p id="device"></p>
+        <p>
+          Confira os oito grupos no terminal privado. A aprovação vence em cinco
+          minutos.
+        </p>
+        <button class="quiet" id="forget">Remover deste aparelho</button>
       </section>
-      <footer>
-        Notifications · Acesso de leitura<br /><a
-          id="protected-reader"
-          target="_blank"
-          rel="noopener noreferrer"
-          hidden
-          >Leitor protegido do Admin</a
-        >
-      </footer>
+      <footer>Notifications · Leitura protegida</footer>
     </main>
     <aside id="scan-panel" hidden aria-label="Leitor de QR Code">
       <p id="scan-status" role="status" aria-live="polite"></p>
