@@ -199,6 +199,7 @@ test("Worker E2E: two WebAuthn devices, permissions, policy snapshots, receipts,
   const [entry] = (await a.status()).items;
   assert.equal(entry.topic, "private");
   assert.equal(entry.once, true);
+  assert.equal(entry.expires, trial.expires);
   assert.equal(trial.expires - entry.created, 120);
   assert.deepEqual((await b.status()).items, []);
   const ref = { id: trial.id, device: a.device };
@@ -228,6 +229,7 @@ test("Worker E2E: two WebAuthn devices, permissions, policy snapshots, receipts,
     const [item] = state.items;
     assert.equal(item.id, first.id);
     assert.equal(item.once, true);
+    assert.equal(item.expires, first.expires);
     assert.equal(first.expires - item.created, 300);
   }
   assert.equal(
@@ -260,6 +262,7 @@ test("Worker E2E: two WebAuthn devices, permissions, policy snapshots, receipts,
   const state = await a.status();
   assert.ok(state.topics.includes(name));
   assert.equal(state.items[0].once, false);
+  assert.equal(state.items[0].expires, msg.expires);
   assert.equal(msg.expires - state.items[0].created, 600);
   const read = await a.read(msg.id);
   assert.equal(read.expires, msg.expires);

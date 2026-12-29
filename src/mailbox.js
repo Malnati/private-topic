@@ -283,7 +283,7 @@ export class Mailbox extends DurableObject {
             "SELECT name FROM topics WHERE enabled=1 ORDER BY name",
           ).map((row) => row.name);
           const items = this.rows(
-            "SELECT id,topic,created,once FROM copies WHERE device=? AND expires>? ORDER BY created DESC,rowid DESC",
+            "SELECT id,topic,created,expires,once FROM copies WHERE device=? AND expires>? ORDER BY created DESC,rowid DESC",
             device,
             now(),
           ).map((item) => ({ ...item, once: !!item.once }));

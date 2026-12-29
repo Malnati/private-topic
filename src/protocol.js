@@ -137,11 +137,15 @@ export async function validatePush({ endpoint, auth, p256dh }) {
       !url.password &&
       !url.hash &&
       !url.port &&
-      [
+      ([
         "web.push.apple.com",
         "fcm.googleapis.com",
         "updates.push.services.mozilla.com",
-      ].includes(url.hostname) &&
+      ].includes(url.hostname) ||
+        // Chromium also issues FCM endpoints on this host. Only allow delivery URLs.
+        /^https:\/\/jmt17\.google\.com\/fcm\/send\/[A-Za-z0-9:_-]+$/.test(
+          endpoint,
+        )) &&
       /^[A-Za-z0-9_-]{22}$/.test(auth) &&
       /^[A-Za-z0-9_-]{87}$/.test(p256dh),
   );
