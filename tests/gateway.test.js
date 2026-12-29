@@ -1,0 +1,289 @@
+import { test, mock } from "node:test";
+import assert from "node:assert/strict";
+import { worker, Reader, environment, local } from "./local.js";
+import { admin, publisher, post, origin, alertas } from "./runtime.js";
+import subscriber from "../src/subscriber.js";
+
+function gateway(overrides = {}) {
+  const run = mock.fn(() => ({ status: 200, body: { ok: true } }));
+  const getByName = mock.fn(() => ({ run }));
+  const env = { ...environment(), MAILBOX: { getByName }, ...overrides };
+  const reader = new Reader();
+  reader.env = env;
+  const service = (handler) => ({
+    fetch: (url, init) => handler.fetch(new Request(url, init), env),
+  });
+  return { api: service(worker), vault: service(reader), run, getByName };
+}
+
+const header = "X-Private-Topic-Server";
+const server = "https://private-topic.aneety.com";
+for (const path of ["/reader.json", "/vault/status"]) {
+  test(
+    "subscriber pins the server and preserves the binding response for " + path,
+    async () => {
+      const fetch = mock.fn(() =>
+        Response.json(
+          { data: 1 },
+          { headers: { "Cache-Control": "no-store" } },
+        ),
+      );
+      const send = (url, selected) =>
+        subscriber.fetch(
+          new Request(origin + url, {
+            headers: selected ? { [header]: selected } : {},
+          }),
+          { READER: { fetch } },
+        );
+      for (const selected of [undefined, server]) {
+        const result = await send(path, selected);
+        assert.equal(
+          result.headers.get(header),
+          path === "/reader.json" ? server : null,
+        );
+        assert.equal(result.headers.get("Cache-Control"), "no-store");
+        assert.deepEqual(await result.json(), { data: 1 });
+        assert.equal(fetch.mock.calls.at(-1).arguments[0].url, origin + path);
+      }
+      for (const wrong of [
+        server + ".invalid",
+        "http://private-topic.aneety.com",
+      ])
+        assert.equal((await send(path, wrong)).status, 403);
+      assert.equal((await send("/admin/list")).status, 404);
+      assert.equal(fetch.mock.callCount(), 2);
+      const denied = new Response(null, { status: 403 });
+      fetch.mock.mockImplementation(() => denied);
+      assert.equal(await send(path), denied);
+    },
+  );
+}
+
+test("reader discovery, optional VAPID key and invalid configuration never call the mailbox", async () => {
+  const { api, vault, getByName } = gateway({
+    VAPID_KEYS: JSON.stringify({ publicKey: "public", privateKey: "private" }),
+  });
+  const response = await vault.fetch(origin + "/reader.json");
+  assert.deepEqual(await response.json(), {
+    origin,
+    rpId: "localhost",
+    storage: "private-subscriber-prod",
+  });
+  assert.equal(response.headers.get("Referrer-Policy"), "no-referrer");
+  assert.equal(response.headers.get("X-Content-Type-Options"), "nosniff");
+  assert.equal((await api.fetch(origin + "/reader.json")).status, 404);
+  assert.equal((await vault.fetch(origin + "/reader.json?x")).status, 400);
+  assert.deepEqual(await (await post(vault, "/vault/config", {})).json(), {
+    key: "public",
+  });
+  assert.deepEqual(
+    await (await post(gateway().vault, "/vault/config", {})).json(),
+    { key: null },
+  );
+  assert.equal(
+    (await post(gateway({ VAPID_KEYS: "{" }).vault, "/vault/config", {}))
+      .status,
+    500,
+  );
+  for (const READER_ORIGIN of ["http://localhost", origin + "/", "invalid"])
+    assert.equal(
+      (await gateway({ READER_ORIGIN }).vault.fetch(origin + "/reader.json"))
+        .status,
+      500,
+    );
+  assert.equal(getByName.mock.callCount(), 0);
+});
+
+for (const action of [
+  "status",
+  "config",
+  "pair",
+  "verify",
+  "confirm",
+  "read",
+  "ack",
+  "delete",
+  "subscribe",
+  "unsubscribe",
+]) {
+  test(
+    "reader requires the binding and exact origin for " + action,
+    async () => {
+      const { api, vault, run } = gateway();
+      const path = "/vault/" + action;
+      for (const from of [null, origin + ":8443"])
+        assert.equal((await post(vault, path, {}, null, from)).status, 403);
+      assert.equal((await post(api, path, {}, admin)).status, 404);
+      assert.equal(run.mock.callCount(), 0);
+      assert.equal((await post(vault, path, {})).status, 200);
+      if (action !== "config")
+        assert.deepEqual(run.mock.calls[0].arguments, [
+          "vault",
+          action,
+          {},
+          undefined,
+        ]);
+    },
+  );
+}
+
+for (const action of [
+  "pair",
+  "list",
+  "approve",
+  "revoke",
+  "test",
+  "receipt",
+  "topics/create",
+  "topics/list",
+  "topics/update",
+  "topics/disable",
+]) {
+  test(
+    "admin checks credentials and isolates RPC failures for " + action,
+    async () => {
+      const { api, vault, run, getByName } = gateway();
+      const path = "/admin/" + action;
+      assert.equal((await post(api, path, {})).status, 401);
+      assert.equal((await post(api, path, {}, publisher)).status, 403);
+      assert.equal((await post(vault, path, {}, admin)).status, 404);
+      assert.equal(getByName.mock.callCount(), 0);
+      assert.equal((await post(api, path, {}, admin)).status, 200);
+      assert.deepEqual(getByName.mock.calls[0].arguments, [origin]);
+      assert.deepEqual(run.mock.calls[0].arguments, [
+        "admin",
+        action,
+        {},
+        undefined,
+      ]);
+      run.mock.mockImplementation(() => {
+        throw new Error("private");
+      });
+      const result = await post(api, path, {}, admin);
+      assert.equal(result.status, 500);
+      assert.deepEqual(await result.json(), { error: "Operação recusada." });
+    },
+  );
+}
+
+test("rejects invalid bytes, non-object JSON, excess bytes and unknown identities before RPC", async () => {
+  const { api, run } = gateway();
+  for (const body of [null, "", "[1]", "null", "0", "{", Uint8Array.of(255)]) {
+    const response = await api.fetch(origin + "/admin/list", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + admin,
+        "Content-Type": "application/json; charset=utf-8",
+      },
+      body,
+    });
+    assert.equal(response.status, 400);
+  }
+  assert.equal(
+    (await post(api, "/topic", "é".repeat(8193), publisher)).status,
+    413,
+  );
+  for (const publisherIds of [["missing"], ["monitoramento", null]])
+    assert.equal(
+      (
+        await post(
+          api,
+          "/admin/topics/create",
+          { ...alertas, publisherIds },
+          admin,
+        )
+      ).status,
+      400,
+    );
+  assert.equal(run.mock.callCount(), 0);
+  assert.equal(
+    (
+      await post(
+        api,
+        "/admin/topics/create",
+        { ...alertas, publisherIds: ["monitoramento"] },
+        admin,
+      )
+    ).status,
+    200,
+  );
+});
+
+test("admin commands reject missing and non-string identifiers before storage", async (t) => {
+  const box = local(t).open();
+  for (const action of ["approve", "revoke", "test", "receipt"]) {
+    for (const device of [undefined, [], {}])
+      assert.equal(
+        (await box.run("admin", action, { device })).status,
+        400,
+        action,
+      );
+  }
+  for (const id of [undefined, []])
+    assert.equal(
+      (await box.run("admin", "receipt", { device: "a".repeat(32), id }))
+        .status,
+      400,
+    );
+});
+
+test("missing publisher registry permits administration but grants no publication", async () => {
+  const { api, run } = gateway({ PUBLISHERS: undefined });
+  assert.equal((await post(api, "/admin/list", {}, admin)).status, 200);
+  assert.equal((await post(api, "/private", "msg", publisher)).status, 403);
+  assert.equal(
+    (
+      await post(
+        api,
+        "/admin/topics/update",
+        { name: "private", publisherIds: ["monitoramento"] },
+        admin,
+      )
+    ).status,
+    400,
+  );
+  assert.equal(run.mock.callCount(), 1);
+});
+
+for (const [action, valid, invalid] of [
+  ["list", {}, [{ name: "private" }, { extra: true }]],
+  [
+    "create",
+    alertas,
+    [
+      { ...alertas, ttlSeconds: 0 },
+      { ...alertas, publisherIds: ["x", "x"] },
+    ],
+  ],
+  [
+    "update",
+    { name: "private", enabled: false },
+    [{ name: "private" }, { name: "private", once: 1 }],
+  ],
+  [
+    "disable",
+    { name: "private" },
+    [{ name: "admin" }, { name: "private", enabled: true }],
+  ],
+]) {
+  test(
+    "topics/" +
+      action +
+      " rejects malformed requests without changing the list",
+    async (t) => {
+      const box = local(t).open();
+      const manage = (op, data) => box.run("admin", "topics/" + op, data);
+      const before = await manage("list", {});
+      for (const data of invalid) {
+        assert.equal((await manage(action, data)).status, 400);
+        assert.deepEqual(await manage("list", {}), before);
+      }
+      const result = await manage(action, valid);
+      assert.equal(result.status, action === "create" ? 201 : 200);
+      const { topics } = (await manage("list", {})).body;
+      if (action === "create") assert.deepEqual(topics[0], alertas);
+      else if (action === "list") assert.deepEqual(result, before);
+      else assert.equal(topics[0].enabled, false);
+    },
+  );
+}

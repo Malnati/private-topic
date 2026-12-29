@@ -96,6 +96,13 @@ export class Mailbox extends DurableObject {
           );
           return { body, status: action === "topics/create" ? 201 : 200 };
         }
+        if (
+          scope === "admin" &&
+          ["approve", "revoke", "test", "receipt"].includes(action)
+        ) {
+          check(typeof data.device === "string", 400);
+          if (action === "receipt") check(typeof data.id === "string", 400);
+        }
         if (scope === "publish" || (scope === "admin" && action === "test")) {
           const test = scope === "admin";
           const delivery = await this.store(

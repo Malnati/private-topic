@@ -1,7 +1,6 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { DatabaseSync } from "node:sqlite";
-import { registerHooks } from "node:module";
+import { worker, local, environment } from "./local.js";
 import {
   admin,
   publisher,
@@ -13,30 +12,6 @@ import {
   post,
 } from "./runtime.js";
 
-const hooks = registerHooks({
-  resolve(specifier, context, next) {
-    if (specifier !== "cloudflare:workers") return next(specifier, context);
-    return {
-      shortCircuit: true,
-      url:
-        "data:text/javascript," +
-        encodeURIComponent(`
-    export class WorkerEntrypoint {}
-    export class DurableObject {constructor(ctx,env){this.ctx=ctx;this.env=env}}
-  `),
-    };
-  },
-});
-const { default: worker, Mailbox } = await import("../src/worker.js");
-hooks.deregister();
-
-function environment(registry = publishers) {
-  return {
-    ADMIN_TOKEN: admin,
-    READER_ORIGIN: origin,
-    PUBLISHERS: JSON.stringify(registry),
-  };
-}
 function gateway(registry) {
   const run = mock.fn(() => ({ body: { ok: true }, status: 201 }));
   const env = {
@@ -109,39 +84,6 @@ test("duplicate IDs and tokens, admin overlap and legacy credentials fail closed
   assert.equal((await post(ambiguous, "/admin/list", {}, admin)).status, 403);
 });
 
-function local(t) {
-  const db = new DatabaseSync(":memory:");
-  t.after(() => db.close());
-  const storage = {
-    sql: {
-      exec(query, ...args) {
-        if (!args.length && query.trim().replace(/;$/, "").includes(";"))
-          return db.exec(query);
-        const rows = db.prepare(query).all(...args);
-        return { toArray: () => rows.map((row) => ({ ...row })) };
-      },
-    },
-    transactionSync(run) {
-      db.exec("BEGIN");
-      try {
-        const value = run();
-        db.exec("COMMIT");
-        return value;
-      } catch (error) {
-        db.exec("ROLLBACK");
-        throw error;
-      }
-    },
-    getAlarm: mock.fn(async () => null),
-    setAlarm: mock.fn(async () => {}),
-  };
-  const ctx = {
-    storage,
-    blockConcurrencyWhile: (fn) => fn(),
-    waitUntil: mock.fn(),
-  };
-  return { db, ctx, open: () => new Mailbox(ctx, environment()) };
-}
 const manage = (box, action, data = {}) =>
   box.run("admin", "topics/" + action, data);
 test("upgrade classifies only legacy copies and repeated construction preserves edited private and grants", async (t) => {
@@ -368,4 +310,32 @@ test("Web Push accepts Chrome's Google FCM delivery endpoint and rejects unrelat
     await assert.rejects(validatePush({ ...subscription, ...invalid }), {
       status: 403,
     });
+});
+
+test("push keys must be strings even when arrays stringify as valid base64url", async () => {
+  const { createECDH, randomBytes } = await import("node:crypto");
+  const { validatePush } = await import("../src/protocol.js");
+  const auth = randomBytes(16).toString("base64url");
+  const p256dh = createECDH("prime256v1").generateKeys().toString("base64url");
+  for (const host of [
+    "web.push.apple.com",
+    "fcm.googleapis.com",
+    "updates.push.services.mozilla.com",
+  ]) {
+    const endpoint = "https://" + host + "/send";
+    const valid = { endpoint, auth, p256dh };
+    assert.deepEqual(await validatePush(valid), {
+      endpoint,
+      keys: { auth, p256dh },
+    });
+    for (const invalid of [
+      { auth: [auth] },
+      { p256dh: [p256dh] },
+      { endpoint: "http://" + host + "/send" },
+      { endpoint: endpoint + "#fragment" },
+    ])
+      await assert.rejects(validatePush({ ...valid, ...invalid }), {
+        status: 403,
+      });
+  }
 });

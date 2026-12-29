@@ -6,12 +6,13 @@
     "node": ">=22.19.0"
   },
   "scripts": {
-    "dev": "wrangler dev",
-    "test": "node --disable-warning=ExperimentalWarning --test --test-reporter=./tests/report.js tests/unit.test.js tests/worker.test.js tests/cloudflare.test.js",
-    "deploy": "wrangler deploy",
+    "dev": "node scripts/wrangler.js dev",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-reporter=./tests/report.js tests/unit.test.js tests/worker.test.js tests/cloudflare.test.js tests/gateway.test.js tests/mailbox.test.js tests/report.test.js tests/scripts.test.js",
+    "deploy": "node scripts/wrangler.js deploy",
     "test:pwa": "node --disable-warning=ExperimentalWarning --test --test-reporter=./tests/report.js tests/pwa.test.js",
     "test:cloudflare": "node scripts/test-cloudflare.js",
-    "test:e2e": "node --disable-warning=ExperimentalWarning --test --test-reporter=./tests/report.js tests/e2e.test.js"
+    "test:e2e": "node --disable-warning=ExperimentalWarning --test --test-reporter=./tests/report.js tests/e2e.test.js",
+    "test:coverage": "node --disable-warning=ExperimentalWarning --test --experimental-test-coverage --test-coverage-include=src/*.js --test-coverage-include=scripts/*.js --test-coverage-exclude=tests/** --test-reporter=./tests/report.js tests/unit.test.js tests/worker.test.js tests/cloudflare.test.js tests/gateway.test.js tests/mailbox.test.js tests/report.test.js tests/scripts.test.js"
   },
   "dependencies": {
     "@block65/webcrypto-web-push": "2.0.0",
