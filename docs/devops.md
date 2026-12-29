@@ -232,6 +232,14 @@ Publique primeiro o Worker de tópicos e, em seguida, o leitor compatível. A ta
 - O cliente envia o token em `X-Private-Session`. O leitor verifica a sessão ao preparar e ao concluir uma leitura ou alteração de avisos. A operação expira em 60 segundos e é consumida na primeira tentativa. A leitura continua exigindo aparelho aprovado e entrega válida. A API preserva também a verificação WebAuthn individual para operações assinadas.
 - O app descarta o token ao bloquear e solicita `/vault/logout`. Se o aparelho estiver offline, a sessão remota expira no prazo original. Nunca registre cabeçalhos de sessão, respostas WebAuthn ou corpos de entrega.
 
+### Uma passkey para todos os Providers
+
+Depois do primeiro desbloqueio, o PWA usa `POST /vault/connect` para cada outra caixa. O adaptador resolve `X-Private-Source` e `X-Private-Topic-Server` apenas no catálogo autorizado. A entrada privada `Reader.identity` verifica a origem, o aparelho de `X-Private-Device`, sua aprovação e o token de `X-Private-Session`. O adaptador envia à entrada privada `Reader.connectApp` apenas a identidade pública verificada, o contador e o prazo, junto com o pedido de vínculo ou o identificador de destino. O token e a resposta WebAuthn ficam restritos à origem.
+
+O destino exige a mesma credencial e chave pública no vínculo existente. Para um novo vínculo, exige convite, confirmação e aprovação local. O token de cada caixa é diferente, chega cifrado para a chave local daquela caixa e expira até o vencimento da sessão original. Cada operador revoga apenas os vínculos sob sua administração. Para bloquear um aparelho perdido, revogue-o em todos os servidores.
+
+Autorize apenas Workers confiáveis que implementem ambas as operações RPC e usem o mesmo domínio do PWA. Atualize todos antes de publicar o adaptador. Um vínculo antigo com passkey diferente exige novo convite após a revogação. Avise o usuário para ler as mensagens antes de revogar.
+
 ### Autorizar outros Providers
 
 A instalação inicial usa somente `READER`. Para adicionar um servidor sem alterar os vínculos existentes, mantenha o binding original e o domínio do PWA. O Worker adicional precisa expor a entrada `Reader`, ter uma caixa independente e usar o mesmo `READER_ORIGIN` para o WebAuthn.

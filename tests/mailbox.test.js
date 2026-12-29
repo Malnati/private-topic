@@ -589,3 +589,108 @@ test("each new unlock rotates only its own device session", async (t) => {
     200,
   );
 });
+
+test("a live approved session supplies only the public app identity and deadline", async (t) => {
+  const { add, vault, box, admin } = setup(t);
+  add();
+  const { session } = await box.issueSession(device);
+  const identity = () => vault("identity", { device, session });
+  assert.deepEqual((await identity()).body, {
+    credential: "YQ",
+    key: "AQI=",
+    counter: 0,
+    expires: now + 900,
+  });
+  assert.equal(
+    (await vault("identity", { device, session: "x".repeat(43) })).status,
+    401,
+  );
+  await admin("revoke", { device });
+  assert.equal((await identity()).status, 401);
+});
+
+test("pending, expired and closed sessions cannot sponsor a link", async (t) => {
+  const { add, box, vault } = setup(t);
+  add(device, keys.spki, now + 50);
+  add(second, other.spki);
+  const pending = await box.issueSession(device);
+  assert.equal((await vault("identity", { device, ...pending })).status, 403);
+  const active = { device: second, ...(await box.issueSession(second)) };
+  await vault("logout", active);
+  assert.equal((await vault("identity", active)).status, 401);
+  Object.assign(active, await box.issueSession(second));
+  t.mock.timers.tick(900000);
+  assert.equal((await vault("identity", active)).status, 401);
+});
+
+const identity = {
+  credential: "YQ",
+  key: "AQI=",
+  counter: 7,
+  expires: now + 75,
+};
+test("the same app credential opens a separate encrypted session within the original lifetime", async (t) => {
+  const { add, box, vault, admin } = setup(t);
+  add();
+  const connect = (overrides = {}) =>
+    vault("connect", { device, identity: { ...identity, ...overrides } });
+  const result = await connect();
+  assert.equal(result.status, 200);
+  const grant = JSON.parse(keys.decrypt(result.body.envelope));
+  assert.equal(grant.device, device);
+  assert.equal(grant.expiresIn, 75);
+  assert.throws(() => other.decrypt(result.body.envelope));
+  assert.equal(box.device(device).counter, 7);
+  assert.equal((await vault("status", grant)).status, 200);
+  for (const bad of [
+    { key: "Aw==" },
+    { credential: "wrong" },
+    { expires: now },
+  ])
+    assert.notEqual((await connect(bad)).status, 200);
+  assert.equal((await vault("status", grant)).status, 200);
+  t.mock.timers.tick(75000);
+  assert.equal((await vault("status", grant)).status, 401);
+  await admin("revoke", { device });
+  assert.equal((await connect({ expires: now + 90 })).status, 410);
+});
+
+test("new provider requires a fresh invitation and local approval even with a verified app passkey", async (t) => {
+  const { box, admin, vault } = setup(t);
+  const { code } = (await admin("pair")).body;
+  const connect = (opts = {}) =>
+    vault("connect", { identity, spki: other.spki, code, ...opts });
+  for (const bad of [
+    { code: "wrong" },
+    { spki: "wrong" },
+    { identity: { ...identity, expires: now } },
+  ])
+    assert.notEqual((await connect(bad)).status, 200);
+  const result = await connect();
+  assert.equal(result.status, 200);
+  const grant = JSON.parse(other.decrypt(result.body.envelope));
+  assert.match(grant.device, /^[a-f0-9]{32}$/);
+  assert.equal(grant.expiresIn, 75);
+  const row = box.unlockDevice(grant.device);
+  assert.equal(row.credential, identity.credential);
+  assert.equal(row.verifier, identity.key);
+  assert.equal(row.counter, 7);
+  assert.equal(row.pending, now + 300);
+  assert.equal(
+    (
+      await connect({
+        spki: keys.spki,
+        identity: { ...identity, credential: "Yg" },
+      })
+    ).status,
+    403,
+  );
+  assert.equal((await vault("read", grant)).status, 403);
+  const state = JSON.parse(
+    other.decrypt((await vault("status", grant)).body.envelope),
+  );
+  assert.equal(state.approved, false);
+  await vault("confirm", { ...grant, proof: state.proof });
+  assert.equal((await admin("approve", { device: grant.device })).status, 200);
+  assert.equal((await vault("identity", grant)).body.expires, identity.expires);
+});
