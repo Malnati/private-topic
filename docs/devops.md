@@ -192,7 +192,8 @@ O Durable Object `Mailbox` é a fonte de verdade da caixa. O Worker seleciona o 
 | `topic_publishers` | Chave composta `(topic, publisherId)` com referência ao tópico. Guarda apenas IDs. |
 | `copies` | Uma linha por `(id, device)` com `topic`, `created`, `expires` absoluto, `once` e `envelope` cifrado. |
 | `devices` | Chaves públicas, estado da aprovação e inscrição Web Push por aparelho. |
-| `invite` e `challenge` | Convite e desafios WebAuthn com validade. |
+| `invite` e `challenge` | Convite, desafios WebAuthn e operações de uso único com validade. |
+| `access_session` | Identificador do aparelho, resumo SHA-256 do token e vencimento. A revogação do aparelho remove a sessão. |
 | `receipt` e `deletion` | Prova de abertura do teste e autorização de exclusão individual. |
 
 As alterações de política e permissões são transacionais. A publicação protege o texto com AES-GCM e a chave com RSA-OAEP por aparelho. `once: true` consome todas as cópias na primeira abertura autorizada, inclusive em uma disputa entre aparelhos. Com `false`, a cópia pode ser reaberta e excluída individualmente. A consulta e a leitura verificam o vencimento mesmo antes da limpeza por alarme. A expiração lógica não garante remoção imediata de cópias de recuperação da plataforma.
@@ -221,6 +222,15 @@ node scripts/vapid.js | npx wrangler secret put VAPID_KEYS
 O [adaptador](../src/subscriber.js) roda no Worker `private-subscriber`. A [configuração do leitor](../wrangler.subscriber.jsonc) vincula `READER` à entrada `private-topic#Reader`. Os arquivos estáticos têm prioridade. O adaptador atende aos caminhos da API e devolve 404 para os demais caminhos sem arquivo.
 
 O contrato de `/vault/status` mantém `topics` como lista de nomes e `items[].once` como booleano. A caixa inclui tópicos ativos e nomes com entregas válidas para aquele aparelho, mesmo que desativados. Nenhuma permissão é enviada ao leitor. Na resposta cifrada, `items[].expires` e `items[].created` são instantes Unix em segundos. O leitor exibe a diferença entre eles como validade original da entrega. Se o servidor não informar o vencimento, o leitor indica somente o modo de leitura.
+
+### Autenticação de abertura
+
+Publique primeiro o Worker de tópicos e, em seguida, o leitor compatível. A tabela `access_session` é criada automaticamente sem substituir os vínculos. Para reverter, restaure as versões compatíveis dos dois Workers. Não apague as tabelas de aparelhos.
+
+- O PWA solicita um desafio em `/vault/unlock`. O serviço verifica a resposta em `/vault/session` com WebAuthn e exige verificação do usuário. A criação verificada da credencial também inicia uma sessão, que permite confirmar a persistência da chave enquanto a aprovação está pendente.
+- Há uma sessão ativa por aparelho nesta caixa. O servidor emite um token aleatório de 32 bytes, armazena apenas o resumo e aplica validade absoluta de 900 segundos. Uma nova autenticação substitui a sessão anterior. O servidor exige uma sessão para listar os tópicos do aparelho.
+- O cliente envia o token em `X-Private-Session`. O leitor verifica a sessão ao preparar e ao concluir uma leitura ou alteração de avisos. A operação expira em 60 segundos e é consumida na primeira tentativa. A leitura continua exigindo aparelho aprovado e entrega válida. A API preserva também a verificação WebAuthn individual para operações assinadas.
+- O app descarta o token ao bloquear e solicita `/vault/logout`. Se o aparelho estiver offline, a sessão remota expira no prazo original. Nunca registre cabeçalhos de sessão, respostas WebAuthn ou corpos de entrega.
 
 ### Autorizar outros Providers
 

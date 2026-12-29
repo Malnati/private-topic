@@ -15,7 +15,15 @@ import {
 
 const now = () => Math.floor(Date.now() / 1000);
 const ok = { ok: true };
-const liveTables = ["invite", "challenge", "copies", "receipt", "deletion"];
+const sessionSeconds = 900;
+const liveTables = [
+  "access_session",
+  "invite",
+  "challenge",
+  "copies",
+  "receipt",
+  "deletion",
+];
 
 export class Mailbox extends DurableObject {
   constructor(ctx, env) {
@@ -26,6 +34,10 @@ export class Mailbox extends DurableObject {
         id TEXT PRIMARY KEY, spki TEXT UNIQUE, credential TEXT UNIQUE,
         verifier TEXT, counter INTEGER, pending INTEGER, proof TEXT,
         endpoint TEXT UNIQUE, subscription TEXT
+      );
+      CREATE TABLE IF NOT EXISTS access_session (
+        device TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+        hash TEXT NOT NULL, expires INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS invite (hash TEXT PRIMARY KEY, expires INTEGER);
       CREATE TABLE IF NOT EXISTS challenge (
@@ -272,9 +284,61 @@ export class Mailbox extends DurableObject {
     };
   }
 
+  // One bearer per device. Only a digest is retained, and reading never
+  // extends the absolute lifetime. Rotation invalidates unfinished actions.
+  async issueSession(device) {
+    const session = token();
+    const expires = now() + sessionSeconds;
+    await this.schedule(expires);
+    this.sql.exec(
+      "INSERT OR REPLACE INTO access_session(device,hash,expires) VALUES(?,?,?)",
+      device,
+      await digest(session),
+      expires,
+    );
+    return { session, expiresIn: sessionSeconds };
+  }
+
+  async requireSession(device, session) {
+    check(
+      typeof session === "string" && /^[A-Za-z0-9_-]{43}$/.test(session),
+      401,
+    );
+    const hash = await digest(session);
+    check(
+      this.first(
+        "SELECT device FROM access_session WHERE device=? AND hash=? AND expires>?",
+        device,
+        hash,
+        now(),
+      ),
+      401,
+    );
+    return hash;
+  }
+
+  unlockDevice(device) {
+    const row = this.first(
+      "SELECT * FROM devices WHERE id=? AND (pending IS NULL OR pending>?)",
+      device,
+      now(),
+    );
+    check(row, 410);
+    return row;
+  }
+
   async reader(action, data) {
     const { device, id } = data;
+    if (
+      action === "logout" ||
+      (["status", "confirm", "ack", "delete"].includes(action) &&
+        data.session !== undefined)
+    )
+      await this.requireSession(device, data.session);
     switch (action) {
+      case "logout":
+        this.sql.exec("DELETE FROM access_session WHERE device=?", device);
+        return ok;
       case "status": {
         check(typeof device === "string" && /^[a-f0-9]{32}$/.test(device));
         const row = this.first(
@@ -283,6 +347,7 @@ export class Mailbox extends DurableObject {
         );
         if (!row || (row.pending && row.pending <= now()))
           return { missing: true };
+        check(data.session !== undefined, 401);
         const state = { approved: !row.pending };
         if (row.pending) state.proof = row.proof;
         else {
@@ -338,8 +403,14 @@ export class Mailbox extends DurableObject {
           ),
         );
         return ok;
+      case "session":
       case "verify":
-        return this.finish(id, data.response);
+        return this.finish(
+          id,
+          data.response,
+          data.session,
+          action === "session",
+        );
       default:
         return this.start(action, data);
     }
@@ -362,8 +433,16 @@ export class Mailbox extends DurableObject {
       params.spki = key = data.spki;
       expires = Math.min(expires, grant.expires);
     } else {
-      check(["read", "subscribe", "unsubscribe"].includes(action));
-      const row = this.device(data.device);
+      check(["unlock", "read", "subscribe", "unsubscribe"].includes(action));
+      if (action !== "unlock" && data.session !== undefined)
+        params.sessionHash = await this.requireSession(
+          data.device,
+          data.session,
+        );
+      const row =
+        action === "unlock"
+          ? this.unlockDevice(data.device)
+          : this.device(data.device);
       params.device = row.id;
       key = row.spki;
       credential = row.credential;
@@ -383,11 +462,11 @@ export class Mailbox extends DurableObject {
         params.subscription = await validatePush(data.subscription);
       }
     }
-    const { challenge, reply } = await begin(
-      this.env.READER_ORIGIN,
-      key,
-      credential,
-    );
+    // Preserve the short, single-use operation handle so navigation can
+    // cancel a read before a one-time delivery is consumed.
+    const { challenge, reply } = params.sessionHash
+      ? { reply: { id: token(), sessionBound: true } }
+      : await begin(this.env.READER_ORIGIN, key, credential);
     await this.schedule(expires);
     if (pairing) this.sql.exec("DELETE FROM invite");
     this.sql.exec(
@@ -400,7 +479,7 @@ export class Mailbox extends DurableObject {
     return reply;
   }
 
-  async finish(handle, response) {
+  async finish(handle, response, session, login) {
     // Consume even a failed attempt. Never roll this deletion back with the action.
     const row = this.first(
       "DELETE FROM challenge WHERE id=? RETURNING params,expires",
@@ -408,7 +487,19 @@ export class Mailbox extends DurableObject {
     );
     check(row && row.expires > now());
     const params = JSON.parse(row.params);
-    const d = params.action === "pair" ? null : this.device(params.device);
+    check(login === (params.action === "unlock"));
+    const d =
+      params.action === "pair"
+        ? null
+        : login
+          ? this.unlockDevice(params.device)
+          : this.device(params.device);
+    if (params.sessionHash) {
+      const active = await this.requireSession(params.device, session);
+      check(active === params.sessionHash, 401);
+      check(row.expires > now());
+      return this.completeAction(d, params);
+    }
     const proof = await verify(this.env.READER_ORIGIN, params, response, d);
     check(row.expires > now());
     if (!d) {
@@ -425,13 +516,21 @@ export class Mailbox extends DurableObject {
         pending,
         token(),
       );
-      return { device: proof.device };
+      return {
+        device: proof.device,
+        ...(await this.issueSession(proof.device)),
+      };
     }
     this.sql.exec(
       "UPDATE devices SET counter=? WHERE id=?",
       proof.counter,
       d.id,
     );
+    if (login) return this.issueSession(d.id);
+    return this.completeAction(d, params);
+  }
+
+  completeAction(d, params) {
     if (params.action === "read") return this.read(d.id, params.message);
     const sub = params.subscription;
     this.sql.exec(
