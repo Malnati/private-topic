@@ -1,0 +1,25 @@
+[Unit]
+Description=Private Topic - Caixa Privada
+After=network.target
+
+[Service]
+User=private-topic
+Group=private-topic
+WorkingDirectory=/opt/private-topic
+EnvironmentFile=/etc/private-topic/vault.env
+ExecStart=/opt/private-topic/.venv/bin/python -B -m uvicorn src.backend.mailbox:create_app --factory --host 127.0.0.1 --port 9000 --no-access-log --no-proxy-headers
+StateDirectory=private-topic
+StateDirectoryMode=0700
+RuntimeDirectory=private-topic
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
