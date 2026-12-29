@@ -7,7 +7,7 @@ import {
   runtime,
   post,
   origin,
-  topics,
+  initial,
   notifications,
   admin,
   publisher,
@@ -148,16 +148,27 @@ test("real PWA, two virtual authenticators, isolated copies, one-time delivery a
     );
     return { page, device };
   }
+  // Optional consumer regression. Provision its fixtures through the Worker API.
+  const topics = ["avisos", "auditoria", "private", "pedidos", "relatorios"];
+  for (const [i, name] of topics.entries()) {
+    await op(name === "private" ? "topics/update" : "topics/create", {
+      ...initial,
+      name,
+      once: i < 2,
+      ttlSeconds: 60,
+      publisherIds: ["monitoramento"],
+    });
+  }
   const { page, device } = await enroll(true);
   const second = await enroll();
-  function checkExpiry(start, expires) {
+  function checkExpiry(start, expires, ttl = 60) {
     assert.ok(
-      expires >= start + 60 && expires <= Math.floor(Date.now() / 1000) + 60,
+      expires >= start + ttl && expires <= Math.floor(Date.now() / 1000) + ttl,
     );
   }
   const start = Math.floor(Date.now() / 1000);
   const msg = await op("test", { device });
-  checkExpiry(start, msg.expires);
+  checkExpiry(start, msg.expires, 120);
   await page.locator("#deliveries button").click();
   await page.getByText("Entrega aberta.", { exact: false }).waitFor();
   assert.ok((await op("receipt", { device, id: msg.id })).opened);
@@ -188,12 +199,14 @@ test("real PWA, two virtual authenticators, isolated copies, one-time delivery a
     await page.getByText("Mensagem excluída.", { exact: false }).waitFor();
   }
   await second.page.getByText("3 mensagens", { exact: true }).waitFor();
-  await button(second.page, "application").click();
+  await button(second.page, "private").click();
   await second.page.getByText("Entrega aberta.", { exact: false }).waitFor();
-  assert.equal(await second.page.innerText("#message"), "Teste application");
+  assert.equal(await second.page.innerText("#message"), "Teste private");
   assert.equal(notifications.length, 11);
   for (const n of notifications) {
-    assert.equal(n.headers.get("ttl"), "60");
+    assert.ok(
+      Number(n.headers.get("ttl")) > 0 && Number(n.headers.get("ttl")) <= 60,
+    );
     assert.equal(n.headers.get("content-encoding"), "aes128gcm");
     assert.match(n.headers.get("authorization"), /^vapid t=/);
     assert.equal(n.body.byteLength, 4096);

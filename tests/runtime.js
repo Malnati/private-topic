@@ -6,12 +6,23 @@ export const origin = "https://localhost";
 export const admin = randomBytes(32).toString("hex");
 export const publisher = randomBytes(32).toString("hex");
 export const restricted = randomBytes(32).toString("hex");
-export const topics = [
-  "security",
-  "recovery",
-  "application",
-  "grafana",
-  "deploy",
+export const initial = {
+  name: "private",
+  ttlSeconds: 86400,
+  once: false,
+  enabled: true,
+  publisherIds: [],
+};
+export const alertas = {
+  name: "alertas",
+  ttlSeconds: 300,
+  once: true,
+  enabled: true,
+  publisherIds: [],
+};
+export const publishers = [
+  { id: "monitoramento", token: publisher },
+  { id: "infraestrutura", token: restricted },
 ];
 export const notifications = [];
 const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
@@ -22,7 +33,11 @@ const publicKey = Buffer.concat([
   Buffer.from(y, "base64url"),
 ]).toString("base64url");
 
-export async function runtime() {
+export async function runtime({
+  persist,
+  readerOrigin = origin,
+  registry = publishers,
+} = {}) {
   const { outputFiles } = await build({
     entryPoints: ["src/worker.js"],
     write: false,
@@ -35,6 +50,8 @@ export async function runtime() {
   const common = { modules: true, compatibilityDate: "2026-09-01" };
   const mf = new Miniflare(
     convertV4MiniflareOptions({
+      resourcePersistencePath: persist,
+      cf: false,
       workers: [
         {
           ...common,
@@ -45,12 +62,9 @@ export async function runtime() {
             MAILBOX: { className: "Mailbox", useSQLite: true },
           },
           bindings: {
-            READER_ORIGIN: origin,
+            READER_ORIGIN: readerOrigin,
             ADMIN_TOKEN: admin,
-            PUBLISHERS: JSON.stringify([
-              { token: publisher, topics },
-              { token: restricted, topics: ["deploy"] },
-            ]),
+            PUBLISHERS: JSON.stringify(registry),
             VAPID_SUBJECT: "https://private-topic.aneety.com",
             VAPID_KEYS: JSON.stringify({ publicKey, privateKey: d }),
           },

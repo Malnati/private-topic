@@ -7,9 +7,11 @@
   },
   "scripts": {
     "dev": "wrangler dev",
-    "test": "node --test tests/worker.test.js",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-reporter=./tests/report.js tests/unit.test.js tests/worker.test.js tests/cloudflare.test.js",
     "deploy": "wrangler deploy",
-    "test:pwa": "node --test tests/pwa.test.js"
+    "test:pwa": "node --disable-warning=ExperimentalWarning --test --test-reporter=./tests/report.js tests/pwa.test.js",
+    "test:cloudflare": "node scripts/test-cloudflare.js",
+    "test:e2e": "node --disable-warning=ExperimentalWarning --test --test-reporter=./tests/report.js tests/e2e.test.js"
   },
   "dependencies": {
     "@block65/webcrypto-web-push": "2.0.0",
