@@ -1,4 +1,4 @@
-FROM node:24-bookworm-slim AS build
+FROM node:26-bookworm-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN --mount=type=cache,id=private-workers-npm,target=/root/.npm npm ci --prefer-offline --no-audit --no-fund
@@ -6,7 +6,7 @@ COPY src/ src/
 RUN ./node_modules/.bin/esbuild src/worker.js src/subscriber.js --bundle --format=esm --platform=neutral --main-fields=module,main --external:node:* --external:cloudflare:* --outdir=bundle
 RUN --mount=type=cache,id=private-workers-npm,target=/root/.npm npm prune --omit=dev --offline --no-audit --no-fund
 
-FROM node:24-bookworm-slim
+FROM node:26-bookworm-slim
 WORKDIR /app
 RUN mkdir /data && chown node:node /data
 COPY --chown=node:node --from=build /app/node_modules/ node_modules/
