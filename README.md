@@ -21,6 +21,8 @@
 
 ## Instalar na sua conta
 
+Também disponível como [imagem Docker opcional com GHCR](docs/docker.md).
+
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Malnati/private-topic)
 
 [Escolha as origens e gere os secrets](docs/template.md) antes de iniciar. O botão publica a API com SQLite. Depois, [conecte o leitor](docs/template.md#4-conectar-o-leitor) na mesma conta. Para manter a instalação existente, use os [comandos da Aneety](docs/template.md#operar-a-aneety).

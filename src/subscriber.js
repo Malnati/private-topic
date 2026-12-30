@@ -59,7 +59,9 @@ export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
     if (path !== "/reader.json" && !path.startsWith("/vault/"))
-      return new Response(null, { status: 404 });
+      return env.ASSETS
+        ? env.ASSETS.fetch(request)
+        : new Response(null, { status: 404 });
     const server = env.TOPIC_ORIGIN;
     if (!httpsOrigin(server) || typeof env.READER?.fetch !== "function")
       return new Response(null, { status: 500 });
