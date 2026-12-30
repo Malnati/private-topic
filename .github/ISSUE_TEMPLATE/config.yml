@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Comunicar uma vulnerabilidade
+    url: https://github.com/Malnati/private-topic/blob/main/SECURITY.md
+    about: Veja como comunicar uma falha em privado antes de abrir uma issue.
+  - name: Relatar abuso ou assédio
+    url: https://github.com/Malnati/private-topic/blob/main/CODE_OF_CONDUCT.md#aplica%C3%A7%C3%A3o
+    about: Consulte os canais de denúncia e preserve a privacidade das pessoas envolvidas.

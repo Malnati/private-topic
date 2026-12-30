@@ -93,3 +93,10 @@ flowchart LR
 O [Worker](src/worker.js) separa os tokens de publicação e administração. O leitor usa a entrada interna `Reader` e WebAuthn. O [Durable Object](src/mailbox.js) controla o acesso, a leitura única e a expiração em SQLite.
 
 A configuração usa recursos do **Workers Free**. Consulte os [limites e cuidados de operação](docs/devops.md#limites-do-plano-gratuito) antes de dimensionar a caixa.
+
+## Comunidade
+
+Consulte o [guia de suporte](SUPPORT.md) para tirar dúvidas ou [relate uma barreira de acessibilidade](ACCESSIBILITY.md).
+Para propor mudanças, leia [como contribuir](CONTRIBUTING.md) e o [código de conduta](CODE_OF_CONDUCT.md).
+
+**Suspeita de vulnerabilidade?** Siga a [política de segurança](SECURITY.md) antes de abrir uma issue.

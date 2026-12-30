@@ -1,0 +1,22 @@
+name: Sugerir uma melhoria
+description: Proponha uma mudança no projeto ou na documentação.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Esta issue do Private Topic é pública. Use exemplos fictícios, sem dados pessoais, convites, tokens ou mensagens reais.
+        Para vulnerabilidades, siga a [política de segurança](https://github.com/Malnati/private-topic/blob/main/SECURITY.md).
+  - type: textarea
+    id: objetivo
+    attributes:
+      label: O que você quer fazer?
+      description: Descreva a tarefa e a dificuldade atual.
+    validations:
+      required: true
+  - type: textarea
+    id: proposta
+    attributes:
+      label: Como a mudança ajudaria?
+      description: Se possível, inclua um exemplo de uso e o resultado desejado.
+    validations:
+      required: false
