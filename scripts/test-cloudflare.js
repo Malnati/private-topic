@@ -1,10 +1,9 @@
+import { httpsOrigin } from "../src/origin.js";
 import { randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
-const worker = "workers/scripts/private-topic";
-const secretPath = "workers/workers/private-topic/versions/latest";
 const versions = (id) => [{ version_id: id, percentage: 100 }];
 const token = () => randomBytes(32).toString("hex");
 
@@ -23,7 +22,10 @@ export async function waitForAccess(probe, sleep = delay) {
   throw new Error("Propagação incompleta");
 }
 
-export async function withTestSecrets(api, run) {
+export async function withTestSecrets(api, run, name) {
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(name ?? "")) throw Error();
+  const worker = "workers/scripts/" + name;
+  const secretPath = "workers/workers/" + name + "/versions/latest";
   const active = async () => {
     const deployment = (await api(worker + "/deployments")).deployments[0];
     if (
@@ -116,10 +118,15 @@ export async function withTestSecrets(api, run) {
 
 async function main() {
   const {
+    PRIVATE_TOPIC_WORKER: name,
+    PRIVATE_TOPIC_URL: topic,
+    READER_ORIGIN: reader,
     CLOUDFLARE_ACCOUNT_ID: account,
     CLOUDFLARE_KEY,
     CLOUDFLARE_API_TOKEN,
   } = process.env;
+  if (!httpsOrigin(topic) || !httpsOrigin(reader) || topic === reader)
+    throw Error();
   const auth = CLOUDFLARE_API_TOKEN || CLOUDFLARE_KEY;
   if (!/^[a-f0-9]{32}$/.test(account) || !auth) throw Error();
   const api = async (path, method = "GET", body) => {
@@ -144,11 +151,11 @@ async function main() {
     if (!data.success) throw Error();
     return data.result;
   };
-  await withTestSecrets(api, async (credentials) => {
-    await waitForAccess(async () => {
-      const response = await fetch(
-        "https://private-topic.aneety.com/admin/topics/list",
-        {
+  await withTestSecrets(
+    api,
+    async (credentials) => {
+      await waitForAccess(async () => {
+        const response = await fetch(topic + "/admin/topics/list", {
           method: "POST",
           redirect: "error",
           signal: AbortSignal.timeout(10000),
@@ -157,33 +164,34 @@ async function main() {
             Authorization: "Bearer " + credentials.ADMIN_TOKEN,
           },
           body: "{}",
-        },
+        });
+        await response.body?.cancel();
+        return response.status;
+      });
+      const env = {
+        ...process.env,
+        ...credentials,
+        PRIVATE_TOPIC_E2E: "cloudflare",
+      };
+      delete env.CLOUDFLARE_API_TOKEN;
+      delete env.CLOUDFLARE_KEY;
+      const result = spawnSync(
+        process.execPath,
+        ["--test", "--test-reporter=./tests/report.js", "tests/e2e.test.js"],
+        { env, encoding: "utf8", timeout: 180000 },
       );
-      await response.body?.cancel();
-      return response.status;
-    });
-    const env = {
-      ...process.env,
-      ...credentials,
-      PRIVATE_TOPIC_E2E: "cloudflare",
-    };
-    delete env.CLOUDFLARE_API_TOKEN;
-    delete env.CLOUDFLARE_KEY;
-    const result = spawnSync(
-      process.execPath,
-      ["--test", "--test-reporter=./tests/report.js", "tests/e2e.test.js"],
-      { env, encoding: "utf8", timeout: 180000 },
-    );
-    if (result.status !== 0) {
-      const location = result.stdout?.match(
-        /\btests\/e2e\.test\.js:\d+:\d+\b/,
-      )?.[0];
-      const error = new Error();
-      error.report =
-        location ?? "Confira o limite de tempo e a instalação do Chromium.";
-      throw error;
-    }
-  });
+      if (result.status !== 0) {
+        const location = result.stdout?.match(
+          /\btests\/e2e\.test\.js:\d+:\d+\b/,
+        )?.[0];
+        const error = new Error();
+        error.report =
+          location ?? "Confira o limite de tempo e a instalação do Chromium.";
+        throw error;
+      }
+    },
+    name,
+  );
 }
 
 if (
@@ -206,7 +214,7 @@ if (
       console.error(
         "ERRO — Validação interrompida.",
         error.report ?? location,
-        "Confira a conta, o Chromium e os deployments. Verifique se a versão ativa está sem secrets temporários e se a caixa voltou ao estado inicial antes de repetir.",
+        "Confira PRIVATE_TOPIC_WORKER, PRIVATE_TOPIC_URL, READER_ORIGIN, a conta, o Chromium e os deployments. Verifique se a versão ativa está sem secrets temporários e se a caixa voltou ao estado inicial antes de repetir.",
       );
       process.exitCode = 1;
     });

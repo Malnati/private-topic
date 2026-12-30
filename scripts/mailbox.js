@@ -1,10 +1,11 @@
+import { httpsOrigin } from "../src/origin.js";
 import { createInterface } from "node:readline/promises";
 import { setTimeout as delay } from "node:timers/promises";
 
 class OperatorError extends Error {}
 
 const [action, device, ...extra] = process.argv.slice(2);
-const endpoint = "https://private-topic.aneety.com";
+const endpoint = process.env.PRIVATE_TOPIC_URL;
 
 async function call(action, data = {}) {
   const response = await fetch(endpoint + "/admin/" + action, {
@@ -26,7 +27,7 @@ async function call(action, data = {}) {
 async function run() {
   if (!action || action === "--help") {
     console.log(
-      "USO — Execute node scripts/mailbox.js pair | list | approve ID | revoke ID | test ID",
+      "USO — Defina PRIVATE_TOPIC_URL e ADMIN_TOKEN. Execute node scripts/mailbox.js pair | list | approve ID | revoke ID | test ID",
     );
     return;
   }
@@ -36,6 +37,10 @@ async function run() {
   )
     throw new OperatorError(
       "Use um terminal privado com ADMIN_TOKEN definido.",
+    );
+  if (!httpsOrigin(endpoint))
+    throw new OperatorError(
+      "Use PRIVATE_TOPIC_URL com a origem HTTPS da API sem barra final.",
     );
   if (extra.length)
     throw new OperatorError(

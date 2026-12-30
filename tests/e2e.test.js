@@ -1,3 +1,4 @@
+import { httpsOrigin } from "../src/origin.js";
 import { deviceKeys } from "./keys.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -19,11 +20,12 @@ import {
 // Exercise the protocol without loading a frontend. The live run is opt-in and
 // requires a dedicated empty mailbox with temporary credentials.
 const live = process.env.PRIVATE_TOPIC_E2E === "cloudflare";
-const reader = live ? "https://private-subscriber.aneety.com" : origin;
+const reader = live ? process.env.READER_ORIGIN : origin;
 const key = live ? process.env.ADMIN_TOKEN : admin;
 const sender = live ? process.env.PUBLISHER_TOKEN : publisher;
 const denied = live ? process.env.RESTRICTED_TOKEN : restricted;
 if (live) {
+  assert.ok(httpsOrigin(reader) && httpsOrigin(process.env.PRIVATE_TOPIC_URL));
   delete process.env.ADMIN_TOKEN;
   delete process.env.PUBLISHER_TOKEN;
   delete process.env.RESTRICTED_TOKEN;
@@ -97,7 +99,7 @@ async function authenticator(browser, vault, code, remember) {
 test("Worker E2E: two WebAuthn devices, permissions, policy snapshots, receipts, expiry and concurrent consumption", async (t) => {
   if (live) assert.ok(key && sender && denied);
   const { api, pwa, mf } = live
-    ? { api: service("https://private-topic.aneety.com"), pwa: service(reader) }
+    ? { api: service(process.env.PRIVATE_TOPIC_URL), pwa: service(reader) }
     : await runtime();
   const devices = [];
   const call = async (path, data, token, expected = 200) => {

@@ -112,6 +112,7 @@ globalThis.fetch = async (url, init) => {
   const body = init.body && JSON.parse(init.body);
   check(init.redirect === "error");
   if (url.startsWith("https://api.cloudflare.com/")) {
+    check(url.includes("/my-api/"));
     check(init.headers.Authorization === "Bearer sensitive");
     if (scenario === "api") return Response.json({ success: false });
     let result;
@@ -140,8 +141,7 @@ globalThis.fetch = async (url, init) => {
     return Response.json({ success: true, result });
   }
   check(
-    url.startsWith("https://private-topic.aneety.com/admin/") &&
-      init.method === "POST",
+    url.startsWith("https://api.example.org/admin/") && init.method === "POST",
   );
   if (url.endsWith("/topics/list")) {
     check(

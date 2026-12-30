@@ -23,7 +23,7 @@ function gateway(overrides = {}) {
 }
 
 const header = "X-Private-Topic-Server";
-const server = "https://private-topic.aneety.com";
+const server = "https://api.example.org";
 for (const path of ["/reader.json", "/vault/status"]) {
   test(
     "subscriber pins the server and preserves the binding response for " + path,
@@ -39,7 +39,7 @@ for (const path of ["/reader.json", "/vault/status"]) {
           new Request(origin + url, {
             headers: selected ? { [header]: selected } : {},
           }),
-          { READER: { fetch } },
+          { TOPIC_ORIGIN: server, READER: { fetch } },
         );
       for (const selected of [undefined, server]) {
         const result = await send(path, selected);
@@ -51,10 +51,7 @@ for (const path of ["/reader.json", "/vault/status"]) {
         assert.deepEqual(await result.json(), { data: 1 });
         assert.equal(fetch.mock.calls.at(-1).arguments[0].url, origin + path);
       }
-      for (const wrong of [
-        server + ".invalid",
-        "http://private-topic.aneety.com",
-      ])
+      for (const wrong of [server + ".invalid", "http://api.example.org"])
         assert.equal((await send(path, wrong)).status, 403);
       assert.equal((await send("/admin/list")).status, 404);
       assert.equal(fetch.mock.callCount(), 2);
@@ -305,6 +302,7 @@ function providers() {
   const primary = mock.fn(() => Response.json({ source: 1 }));
   const secondary = mock.fn(() => Response.json({ source: 2 }));
   const env = {
+    TOPIC_ORIGIN: server,
     READER: { fetch: primary },
     READER_SECOND: { fetch: secondary },
     TOPIC_PROVIDERS: { [secondServer]: "READER_SECOND" },
@@ -414,6 +412,7 @@ test("only the gateway can attest a source session and a target never receives i
     second = gateway();
   const extra = "https://extra.example";
   const env = {
+    TOPIC_ORIGIN: server,
     READER: first.reader,
     READER_TWO: second.reader,
     TOPIC_PROVIDERS: { [extra]: "READER_TWO" },
@@ -511,6 +510,7 @@ test("the gateway does not expose a service exception or fall back to a differen
     const first = gateway(),
       second = gateway();
     const env = {
+      TOPIC_ORIGIN: server,
       READER: first.reader,
       READER_TWO: second.reader,
       TOPIC_PROVIDERS: { [extra]: "READER_TWO" },
@@ -544,6 +544,7 @@ test("only the default Reader can attest an enrollment grant, including when the
     second = gateway(),
     extra = "https://more.example";
   const env = {
+    TOPIC_ORIGIN: server,
     READER: first.reader,
     READER_TWO: second.reader,
     TOPIC_PROVIDERS: { [extra]: "READER_TWO" },
@@ -594,4 +595,21 @@ test("only the default Reader can attest an enrollment grant, including when the
   first.run.mock.mockImplementation(() => ({ status: 401, body: {} }));
   assert.equal((await send(extra, "bad")).status, 401);
   assert.equal(second.run.mock.callCount(), 1);
+});
+
+test("an invalid provider origin cannot reach a Reader binding", async () => {
+  const { env, primary, secondary, request } = providers();
+  for (const address of [
+    undefined,
+    null,
+    "http://api.example.org",
+    server + "/",
+    server + "?x",
+    "https://user@api.example.org",
+  ]) {
+    env.TOPIC_ORIGIN = address;
+    assert.equal((await request("/reader.json")).status, 500);
+    assert.equal((await request("/vault/status", secondServer)).status, 500);
+  }
+  assert.equal(primary.mock.callCount() + secondary.mock.callCount(), 0);
 });

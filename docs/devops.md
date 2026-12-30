@@ -2,6 +2,8 @@
 
 # Operar a Caixa Privada no Cloudflare Workers
 
+[Instale o template na sua conta](template.md) ou consulte os [comandos de produção da Aneety](template.md#operar-a-aneety). O QR e os endereços a seguir pertencem à Aneety. Para outra plataforma, [gere o link da sua instalação](template.md#5-conferir-a-entrega).
+
 <p align="center">
   <img src="imagens/servidor.svg" width="296" alt="QR Code para configurar https://private-topic.aneety.com no Private Subscriber">
   <br>
@@ -20,7 +22,7 @@ O Worker do aplicativo encaminha `/reader.json` e `/vault/*` pelo Service Bindin
 
 ## Credenciais
 
-No painel **Workers & Pages → private-topic → Settings → Variables and Secrets**, cadastre os dois valores abaixo como **Secret**. Para executar o [teste com credenciais temporárias](#verificação), faça isso somente após o teste.
+No painel **Workers & Pages → seu Worker da API → Settings → Variables and Secrets**, cadastre os dois valores abaixo como **Secret**. Para executar o [teste com credenciais temporárias](#verificação), faça isso somente após o teste.
 
 - `ADMIN_TOKEN` autoriza apenas administração de tópicos e aparelhos.
 - `PUBLISHERS` é uma lista JSON de identidades. Apenas os IDs entram nas permissões da caixa. No exemplo abaixo, substitua os marcadores antes de salvar.
@@ -36,7 +38,7 @@ Gere cada token com um gerador criptográfico, por exemplo `openssl rand -hex 32
 
 O Worker verifica o Bearer e repassa à caixa a identidade verificada. O corpo e os cabeçalhos do cliente não selecionam o ID. O cadastro de uma nova credencial exige atualizar o secret. Criar tópicos, alterar políticas e conceder ou revogar acesso de IDs existentes são operações imediatas, sem deploy.
 
-Defina as variáveis nos terminais privados correspondentes. O administrador usa apenas `ADMIN_TOKEN`. Cada publicador usa somente seu `PUBLISHER_TOKEN`. Use um gerenciador de segredos ou `read -rs`, sem rastreamento de comandos. Nunca salve tokens no repositório nem os envie ao leitor.
+Defina `export PRIVATE_TOPIC_URL=https://api.example.org` nos terminais privados correspondentes, substituindo o exemplo pela origem real da API sem barra final. O administrador usa apenas `ADMIN_TOKEN`. Cada publicador usa somente seu `PUBLISHER_TOKEN`. Use um gerenciador de segredos ou `read -rs`, sem rastreamento de comandos. Nunca salve tokens no repositório nem os envie ao leitor.
 
 ## Administrar tópicos
 
@@ -51,7 +53,7 @@ O nome imutável segue `^[a-z][a-z0-9_-]{0,63}$`. Os nomes `admin` e `vault` sã
 Em Bash, configure o terminal administrativo uma vez. O exemplo passa o cabeçalho por entrada padrão para manter o token fora da lista de processos.
 
 ```bash
-export PRIVATE_TOPIC_URL=https://private-topic.aneety.com
+: "${PRIVATE_TOPIC_URL:?Defina a origem HTTPS da sua API}"
 read -rs -p 'Token administrativo ' ADMIN_TOKEN
 echo
 export ADMIN_TOKEN
@@ -89,7 +91,7 @@ admin_post topics/update '{"name":"alertas","publisherIds":[]}'
 
 ## Terminal privado
 
-Com Node.js e as [dependências instaladas](#preparação), defina `ADMIN_TOKEN` na sessão local por meio do seu gerenciador de segredos. Em Bash, também é possível ler o valor sem exibição na tela.
+Com Node.js e as [dependências instaladas](#preparação), defina `PRIVATE_TOPIC_URL` com a origem HTTPS da API e `ADMIN_TOKEN` na sessão local por meio do seu gerenciador de segredos. Em Bash, também é possível ler o valor sem exibição na tela.
 
 ```bash
 read -rs -p 'Token de administração ' ADMIN_TOKEN
@@ -134,7 +136,7 @@ unset ADMIN_TOKEN
 No terminal do publicador, use o ID autorizado na [primeira publicação](#liberar-a-primeira-publicação). A rota `POST /{topico}` aceita de 1 a 16.384 bytes UTF-8 e exige `text/plain`. Não há criação automática.
 
 ```bash
-export PRIVATE_TOPIC_URL=https://private-topic.aneety.com
+: "${PRIVATE_TOPIC_URL:?Defina a origem HTTPS da sua API}"
 read -rs -p 'Token do publicador ' PUBLISHER_TOKEN
 echo
 TOPIC=private
@@ -178,7 +180,7 @@ O teste de ponta a ponta gera credenciais efêmeras e exercita o protocolo do Se
 
 ## Worker e Durable Object
 
-A conta Cloudflare precisa ter acesso aos dois Workers e aos domínios indicados. Faça login com `npx wrangler login` ou configure as credenciais de deploy do Wrangler no ambiente de implantação. Revise [wrangler.jsonc](../wrangler.jsonc) e execute `npm run deploy --silent`. Cadastre as [credenciais](#credenciais) no Worker `private-topic`.
+A conta Cloudflare precisa ter acesso aos dois Workers e aos domínios indicados. Faça login com `npx wrangler login` ou configure as credenciais de deploy do Wrangler no ambiente de implantação. Siga o [guia do template](template.md) para escolher a configuração correta da API e do leitor. Cadastre as [credenciais](#credenciais) no Worker da API.
 
 A primeira implantação usa a migração `v1` com `new_sqlite_classes` para a classe `Mailbox`. Preserve o histórico das migrações. O binding `MAILBOX` seleciona a caixa pelo valor de `READER_ORIGIN`, que também define a origem WebAuthn. Mudar esse domínio seleciona outra caixa e exige nova vinculação.
 
@@ -210,17 +212,17 @@ As alterações de política e permissões são transacionais. A publicação pr
 
 O [serviço](../src/protocol.js) usa Web Push com VAPID e `aes128gcm` para enviar somente um aviso genérico aos serviços de entrega da Apple, Google e Mozilla. Para o domínio `jmt17.google.com` usado pelo Chromium, somente o caminho HTTPS `/fcm/send/{identificador}` é aceito. As respostas 404 ou 410 removem inscrições obsoletas. Sem inscrição, o usuário ainda pode consultar a caixa.
 
-Na primeira instalação, confira se `VAPID_KEYS` já existe em **Secrets** do Worker `private-topic`. Execute o comando abaixo **somente se estiver ausente**. Ele envia o par P-256 diretamente ao Wrangler. Preserve esse segredo nas atualizações para manter as inscrições.
+O comando abaixo usa o template. Para a Aneety, substitua `wrangler.jsonc` por `wrangler.aneety.jsonc`. Na primeira instalação, confira se `VAPID_KEYS` já existe em **Secrets** do Worker da API. Execute o comando abaixo **somente se estiver ausente**. Ele envia o par P-256 diretamente ao Wrangler. Preserve esse segredo nas atualizações para manter as inscrições.
 
 ```bash
-node scripts/vapid.js | npx wrangler secret put VAPID_KEYS
+node scripts/vapid.js | npx wrangler secret put VAPID_KEYS --config wrangler.jsonc
 ```
 
 `VAPID_SUBJECT` contém o endereço de contato público. Somente a chave pública é enviada ao leitor por `POST /vault/config`.
 
 ## Conectar o leitor
 
-O [adaptador](../src/subscriber.js) roda no Worker `private-subscriber`. A [configuração do leitor](../wrangler.subscriber.jsonc) vincula `READER` à entrada `private-topic#Reader`. Os arquivos estáticos têm prioridade. O adaptador atende aos caminhos da API e devolve 404 para os demais caminhos sem arquivo.
+O [adaptador](../src/subscriber.js) roda no Worker do leitor. A [configuração do leitor](../wrangler.subscriber.jsonc) vincula `READER` à entrada `Reader` do Worker da API. Mantenha `TOPIC_ORIGIN` igual à origem pública da API. Os arquivos estáticos têm prioridade. O adaptador atende aos caminhos da API e devolve 404 para os demais caminhos sem arquivo.
 
 O contrato de `/vault/status` mantém `topics` como lista de nomes e `items[].once` como booleano. A caixa inclui tópicos ativos e nomes com entregas válidas para aquele aparelho, mesmo que desativados. Nenhuma permissão é enviada ao leitor. Na resposta cifrada, `items[].expires` e `items[].created` são instantes Unix em segundos. O leitor exibe a diferença entre eles como validade original da entrega. Se o servidor não informar o vencimento, o leitor indica somente o modo de leitura.
 
@@ -252,10 +254,11 @@ Em `wrangler.subscriber.jsonc`, acrescente o binding e associe a origem HTTPS ca
 ```json
 {
   "vars": {
+    "TOPIC_ORIGIN": "https://api.example.org",
     "TOPIC_PROVIDERS": { "https://avisos.example.org": "READER_AVISOS" }
   },
   "services": [
-    { "binding": "READER", "service": "private-topic", "entrypoint": "Reader" },
+    { "binding": "READER", "service": "private-topic-api", "entrypoint": "Reader" },
     { "binding": "READER_AVISOS", "service": "avisos", "entrypoint": "Reader" }
   ]
 }
@@ -270,11 +273,14 @@ Retirar uma origem do catálogo interrompe o acesso pelo adaptador. Revogue tamb
 
 ## Verificação
 
-Para a validação real, use somente a caixa inicial vazia de `private-topic.aneety.com`, sem convites pendentes, aparelhos, `ADMIN_TOKEN` ou `PUBLISHERS`. Execute depois de publicar a versão atual e **antes de cadastrar as credenciais permanentes**. O teste opera no domínio real e troca temporariamente a versão ativa. Não o execute durante outro deploy. A credencial Cloudflare precisa gerenciar versões e deployments do Worker.
+Para a validação real, use somente uma caixa de teste dedicada e vazia, sem convites pendentes, aparelhos, `ADMIN_TOKEN` ou `PUBLISHERS`. Execute depois de publicar a versão atual e **antes de cadastrar as credenciais permanentes**. O teste opera no domínio real e troca temporariamente a versão ativa. Não o execute durante outro deploy. A credencial Cloudflare precisa gerenciar versões e deployments do Worker.
 
 ```bash
 # Disponibilize CLOUDFLARE_API_TOKEN ou CLOUDFLARE_KEY pelo gerenciador de secrets.
 export CLOUDFLARE_ACCOUNT_ID='<id-da-conta>'
+export PRIVATE_TOPIC_WORKER=api-de-teste
+export PRIVATE_TOPIC_URL=https://api-de-teste.example.org
+export READER_ORIGIN=https://leitor-de-teste.example.org
 CHROMIUM=/usr/bin/chromium npm run test:cloudflare --silent
 ```
 
@@ -285,7 +291,7 @@ Se o processo for interrompido, confira **Deployments** no painel. Ative a vers�
 Use estas consultas para conferir o leitor já conectado sem alterar configurações.
 
 ```bash
-url=https://private-subscriber.aneety.com
+url="${READER_ORIGIN:?Defina a origem HTTPS do leitor}"
 curl -fsS "$url/reader.json"
 curl -fsS "$url/vault/config" -H "Origin: $url" -H 'Content-Type: application/json' -d '{}'
 ```

@@ -37,10 +37,12 @@ export async function runtime({
   persist,
   secondServer,
   readerOrigin = origin,
+  topicOrigin = "https://private-topic.aneety.com",
   registry = publishers,
 } = {}) {
   const { outputFiles } = await build({
-    entryPoints: ["src/worker.js"],
+    entryPoints: ["src/worker.js", "src/subscriber.js"],
+    outdir: ".wrangler/test",
     write: false,
     bundle: true,
     format: "esm",
@@ -61,7 +63,7 @@ export async function runtime({
       READER_ORIGIN: readerOrigin,
       ADMIN_TOKEN: admin,
       PUBLISHERS: JSON.stringify(registry),
-      VAPID_SUBJECT: "https://private-topic.aneety.com",
+      VAPID_SUBJECT: topicOrigin,
       VAPID_KEYS: JSON.stringify({ publicKey, privateKey: d }),
     },
     outboundService: async (req) => {
@@ -83,10 +85,13 @@ export async function runtime({
         {
           ...common,
           name: "private-subscriber",
-          scriptPath: "src/subscriber.js",
-          bindings: secondServer
-            ? { TOPIC_PROVIDERS: { [secondServer]: "READER_SECOND" } }
-            : {},
+          script: outputFiles[1].text,
+          bindings: {
+            TOPIC_ORIGIN: topicOrigin,
+            TOPIC_PROVIDERS: secondServer
+              ? { [secondServer]: "READER_SECOND" }
+              : {},
+          },
           serviceBindings: {
             ...(secondServer
               ? {

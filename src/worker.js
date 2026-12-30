@@ -1,3 +1,4 @@
+import { httpsOrigin } from "./origin.js";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { Buffer } from "node:buffer";
 import { timingSafeEqual } from "node:crypto";
@@ -108,11 +109,7 @@ async function handle(request, env, internal) {
   try {
     const url = new URL(request.url);
     const origin = env.READER_ORIGIN;
-    check(
-      new URL(origin).protocol === "https:" &&
-        new URL(origin).origin === origin,
-      500,
-    );
+    check(httpsOrigin(origin), 500);
     check(!url.search, 400);
     if (
       internal &&

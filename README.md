@@ -14,10 +14,18 @@
   <a href="docs/devops.md#publicar-mensagens"><strong>API de publicação</strong></a> ·
   <a href="docs/devops.md#terminal-privado"><strong>Terminal</strong></a> ·
   <a href="docs/uso.md"><strong>Guia do usuário</strong></a> ·
-  <a href="https://private-subscriber.aneety.com"><strong>Abrir caixa</strong></a>
+  <a href="https://private-subscriber.aneety.com"><strong>Abrir caixa da Aneety</strong></a>
 </p>
 
 **Private Topic** recebe mensagens por HTTPS e cria uma cópia cifrada para cada aparelho aprovado. No [Private Subscriber](https://github.com/Malnati/private-subscriber), o destinatário confirma a identidade com uma chave de acesso antes de ler. O aviso Web Push informa apenas que há atividade.
+
+## Instalar na sua conta
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Malnati/private-topic)
+
+[Escolha as origens e gere os secrets](docs/template.md) antes de iniciar. O botão publica a API com SQLite. Depois, [conecte o leitor](docs/template.md#4-conectar-o-leitor) na mesma conta. Para manter a instalação existente, use os [comandos da Aneety](docs/template.md#operar-a-aneety).
+
+## Instância da Aneety
 
 <p align="center">
   <a href="https://private-subscriber.aneety.com/?provider=https://private-topic.aneety.com/">
@@ -33,7 +41,7 @@ Abra o link ou leia o QR Code pela câmera em **Providers**. Quando aparecer **S
 Cada caixa começa apenas com `private`, ativo, com releitura por até **86.400 segundos** e sem publicadores autorizados. [Libere o primeiro publicador](docs/devops.md#liberar-a-primeira-publicação) e aprove um aparelho. Defina `PUBLISHER_TOKEN` no terminal do publicador e execute o comando abaixo.
 
 ```bash
-export PRIVATE_TOPIC_URL=https://private-topic.aneety.com
+: "${PRIVATE_TOPIC_URL:?Defina a origem HTTPS da sua API}"
 printf 'Authorization: Bearer %s\n' "$PUBLISHER_TOKEN" |
   curl --fail-with-body -sS "$PRIVATE_TOPIC_URL/private" \
     -H @- -H 'Content-Type: text/plain' \
