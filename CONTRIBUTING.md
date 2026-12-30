@@ -1,6 +1,6 @@
 # Como contribuir com o Private Topic
 
-Comece pelo [código de conduta](CODE_OF_CONDUCT.md). Pesquise nas [issues](https://github.com/Malnati/private-topic/issues) e descreva a mudança desejada ou o erro com um exemplo mínimo. Se houver risco de exposição de dados ou acesso indevido, siga a [política de segurança](SECURITY.md).
+Comece pelo [código de conduta](CODE_OF_CONDUCT.md). Para discutir uma ideia antes de implementar, use [Ideias](https://github.com/Malnati/private-topic/discussions/categories/ideas). Para uma correção ou proposta definida, pesquise nas [issues](https://github.com/Malnati/private-topic/issues) e descreva a mudança desejada ou o erro com um exemplo mínimo. Se houver risco de exposição de dados ou acesso indevido, siga a [política de segurança](SECURITY.md).
 
 ## Preparar e testar
 

@@ -1,5 +1,11 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Perguntas e respostas no GitHub Discussions
+    url: https://github.com/Malnati/private-topic/discussions/categories/q-a
+    about: Pesquise dúvidas de instalação e uso ou faça uma pergunta pública.
+  - name: Ideias no GitHub Discussions
+    url: https://github.com/Malnati/private-topic/discussions/categories/ideas
+    about: Discuta alternativas com a comunidade antes de propor uma mudança.
   - name: Comunicar uma vulnerabilidade
     url: https://github.com/Malnati/private-topic/blob/main/SECURITY.md
     about: Veja como comunicar uma falha em privado antes de abrir uma issue.

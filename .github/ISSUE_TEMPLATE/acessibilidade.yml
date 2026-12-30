@@ -17,7 +17,7 @@ body:
     id: contexto
     attributes:
       label: Ambiente ou tecnologia assistiva
-      description: Inclua somente o que quiser compartilhar sobre o sistema, navegador, terminal ou modo de interação.
+      description: Se quiser, informe as versões do sistema, aplicativo, navegador ou terminal e a tecnologia assistiva usada.
     validations:
       required: false
   - type: textarea

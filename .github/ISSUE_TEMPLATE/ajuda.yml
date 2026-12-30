@@ -1,9 +1,10 @@
-name: Pedir ajuda
-description: Tire uma dúvida de instalação ou uso.
+name: Pedir ajuda por issue
+description: Use este formulário se não conseguir usar o GitHub Discussions.
 body:
   - type: markdown
     attributes:
       value: |
+        Para dúvidas de uso, consulte [Perguntas e respostas](https://github.com/Malnati/private-topic/discussions/categories/q-a).
         Esta issue do Private Topic é pública. Use exemplos fictícios, sem dados pessoais, convites, tokens ou mensagens reais.
         Para vulnerabilidades, siga a [política de segurança](https://github.com/Malnati/private-topic/blob/main/SECURITY.md).
   - type: textarea
