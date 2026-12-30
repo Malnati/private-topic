@@ -41,7 +41,9 @@ async function installed(page) {
   });
 }
 
-const root = resolve("../private-subscriber/frontend/standalone/push");
+const root = resolve(
+  process.env.PWA_DIR || "../private-subscriber/frontend/standalone/push",
+);
 
 test("real PWA, two virtual authenticators, isolated copies, one-time delivery and direct push", async (t) => {
   const { api, pwa, mf } = await runtime({
@@ -297,9 +299,12 @@ test("real PWA, two virtual authenticators, isolated copies, one-time delivery a
 });
 
 test("one installed reader pairs by QR with two independent local workers", async (t) => {
-  const firstServer = "https://private-topic.aneety.com";
+  const firstServer = "https://first.example.org";
   const secondServer = "https://second.example.org";
-  const { api, second, pwa, mf } = await runtime({ secondServer });
+  const { api, second, pwa, mf } = await runtime({
+    secondServer,
+    topicOrigin: firstServer,
+  });
   t.after(() => mf.dispose());
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM || "/usr/bin/chromium",

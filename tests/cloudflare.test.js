@@ -53,7 +53,7 @@ test("temporary secrets match the client and are removed after success or failur
       assert.equal(new Set(Object.values(credentials)).size, 3);
       if (failure) throw Error("failed");
     });
-    const result = withTestSecrets(api, run);
+    const result = withTestSecrets(api, run, "my-api");
     if (failure) await assert.rejects(result, /failed/);
     else await result;
     assert.equal(run.mock.callCount(), 1);
@@ -66,7 +66,7 @@ test("refuses existing credentials, unpromoted versions and concurrent deploymen
     const { state, api } = cloud();
     if (name === "unpublished") state.latest = "other";
     else state.bindings.push({ name, type: "secret_text" });
-    await assert.rejects(withTestSecrets(api, async () => {}));
+    await assert.rejects(withTestSecrets(api, async () => {}, "my-api"));
     assert.equal(
       api.mock.calls.filter((c) => c.arguments[1] === "PATCH").length,
       0,
@@ -74,9 +74,13 @@ test("refuses existing credentials, unpromoted versions and concurrent deploymen
   }
   const { state, api } = cloud();
   await assert.rejects(
-    withTestSecrets(api, async () => {
-      state.active = "other";
-    }),
+    withTestSecrets(
+      api,
+      async () => {
+        state.active = "other";
+      },
+      "my-api",
+    ),
   );
   assert.equal(state.active, "other");
 });
@@ -96,8 +100,8 @@ test("failed activation and temporary API errors never leave test secrets active
       return api(...args);
     };
     if (failure === "activate")
-      await assert.rejects(withTestSecrets(flaky, async () => {}));
-    else await withTestSecrets(flaky, async () => {});
+      await assert.rejects(withTestSecrets(flaky, async () => {}, "my-api"));
+    else await withTestSecrets(flaky, async () => {}, "my-api");
     assert.notEqual(state.active, "temp");
   }
 });
@@ -122,18 +126,26 @@ for (const issue of ["split", "superseded", "bindings", "activation"]) {
       const { api, state } = cloud();
       const run = mock.fn();
       await assert.rejects(
-        withTestSecrets(async (path, method, body) => {
-          const result = await api(path, method, body);
-          if (issue === "split" && result.deployments)
-            result.deployments[0].versions[0].percentage = 50;
-          if (issue === "superseded" && state.latest === "temp" && result.items)
-            result.items[0].id = "other";
-          if (issue === "bindings" && path.endsWith("/clean"))
-            result.resources.bindings = [];
-          if (issue === "activation" && method === "POST")
-            state.active = "base";
-          return result;
-        }, run),
+        withTestSecrets(
+          async (path, method, body) => {
+            const result = await api(path, method, body);
+            if (issue === "split" && result.deployments)
+              result.deployments[0].versions[0].percentage = 50;
+            if (
+              issue === "superseded" &&
+              state.latest === "temp" &&
+              result.items
+            )
+              result.items[0].id = "other";
+            if (issue === "bindings" && path.endsWith("/clean"))
+              result.resources.bindings = [];
+            if (issue === "activation" && method === "POST")
+              state.active = "base";
+            return result;
+          },
+          run,
+          "my-api",
+        ),
       );
       assert.equal(run.mock.callCount(), 0);
       assert.equal(state.active, "base");

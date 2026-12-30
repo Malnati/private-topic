@@ -21,6 +21,8 @@ O [Private Subscriber](https://private-subscriber.aneety.com) é o aplicativo de
 
 ## Implantar no Cloudflare Workers
 
+[Instalar o template na sua conta](template.md) · [Operar a Aneety](template.md#operar-a-aneety)
+
 1. [Preparar o ambiente e executar os testes](devops.md#preparação)
 2. [Publicar o Worker e criar o Durable Object com SQLite](devops.md#worker-e-durable-object)
 3. [Configurar o Web Push direto com VAPID](devops.md#web-push)

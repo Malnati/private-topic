@@ -1,14 +1,23 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "private-subscriber",
+  "name": "private-topic-reader",
   "main": "src/subscriber.js",
   "compatibility_date": "2026-09-01",
-  "workers_dev": false,
+  "workers_dev": true,
   "preview_urls": false,
   "keep_vars": true,
-  "vars": { "TOPIC_PROVIDERS": {} },
+  "vars": {
+    "TOPIC_PROVIDERS": {},
+    "TOPIC_ORIGIN": "https://api.example.com"
+  },
   "services": [
-    { "binding": "READER", "service": "private-topic", "entrypoint": "Reader" },
+    {
+      "binding": "READER",
+      "service": "private-topic-api",
+      "entrypoint": "Reader"
+    }
   ],
-  "assets": { "directory": "./.wrangler/subscriber" },
+  "assets": {
+    "directory": "./.wrangler/subscriber"
+  }
 }

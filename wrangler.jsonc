@@ -1,19 +1,32 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "private-topic",
+  "name": "private-topic-api",
   "main": "src/worker.js",
   "compatibility_date": "2026-09-01",
-  "compatibility_flags": ["nodejs_compat"],
-  "workers_dev": false,
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": true,
   "preview_urls": false,
   "keep_vars": true,
-  "routes": [{ "pattern": "private-topic.aneety.com", "custom_domain": true }],
   "vars": {
-    "READER_ORIGIN": "https://private-subscriber.aneety.com",
-    "VAPID_SUBJECT": "https://private-topic.aneety.com",
+    "READER_ORIGIN": "https://reader.example.com",
+    "VAPID_SUBJECT": "mailto:admin@example.com"
   },
   "durable_objects": {
-    "bindings": [{ "name": "MAILBOX", "class_name": "Mailbox" }],
+    "bindings": [
+      {
+        "name": "MAILBOX",
+        "class_name": "Mailbox"
+      }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Mailbox"] }],
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "Mailbox"
+      ]
+    }
+  ]
 }

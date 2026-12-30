@@ -1,0 +1,4 @@
+# Generate unique values with npm run setup. Never commit .dev.vars.
+ADMIN_TOKEN=
+PUBLISHERS=
+VAPID_KEYS=

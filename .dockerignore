@@ -1,0 +1,14 @@
+**
+!package.json
+!package-lock.json
+!src/
+!src/**
+!docker/
+!docker/*.mjs
+!docker/LICENSE.*
+!.wrangler/subscriber/
+!.wrangler/subscriber/*
+**/.env*
+**/.dev.vars*
+**/*.secrets.json
+**/.git

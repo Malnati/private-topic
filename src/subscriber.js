@@ -1,9 +1,10 @@
+import { httpsOrigin } from "./origin.js";
+
 // Only named, operator-provisioned Reader bindings are eligible. A QR or
 // request header is never a fetch destination or an environment property.
-const server = "https://private-topic.aneety.com";
 const header = "X-Private-Topic-Server";
 
-function readers(env) {
+function readers(env, server) {
   const services = new Map([[server, env.READER]]);
   const bound = new Set(["READER"]);
   for (const [address, name] of Object.entries(env.TOPIC_PROVIDERS ?? {})) {
@@ -12,9 +13,7 @@ function readers(env) {
       !/^READER_[A-Z0-9_]+$/.test(name) ||
       bound.has(name) ||
       address === server ||
-      !address.startsWith("https://") ||
-      !URL.canParse(address) ||
-      new URL(address).origin !== address ||
+      !httpsOrigin(address) ||
       typeof env[name]?.fetch !== "function"
     )
       continue;
@@ -60,8 +59,13 @@ export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
     if (path !== "/reader.json" && !path.startsWith("/vault/"))
-      return new Response(null, { status: 404 });
-    const services = readers(env);
+      return env.ASSETS
+        ? env.ASSETS.fetch(request)
+        : new Response(null, { status: 404 });
+    const server = env.TOPIC_ORIGIN;
+    if (!httpsOrigin(server) || typeof env.READER?.fetch !== "function")
+      return new Response(null, { status: 500 });
+    const services = readers(env, server);
     const selected = request.headers.get(header) ?? server;
     const service = services.get(selected);
     if (!service) return new Response(null, { status: 403 });

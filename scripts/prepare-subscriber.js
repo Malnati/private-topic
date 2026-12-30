@@ -1,15 +1,32 @@
-// Bundle only the tracked PWA files from the sibling checkout. Never publish its docs or .git.
+// Bundle only the tracked PWA files from a pinned revision or the sibling checkout. Never publish its docs or .git.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const directory = ".wrangler/subscriber";
+const pinned = "fbe59befd03197c860ad4c3b26d6d05aa6f98e1e";
+let temporary;
 const git = (...args) =>
-  execFileSync("git", ["-C", "../private-subscriber", ...args], {
+  execFileSync("git", ["-C", temporary ?? "../private-subscriber", ...args], {
     stdio: "pipe",
   });
 try {
-  const revision = git("rev-parse", "HEAD").toString().trim();
+  if (process.argv[2] === "--fetch") {
+    temporary = mkdtempSync(join(tmpdir(), "private-subscriber-"));
+    git("init", "--bare");
+    git(
+      "fetch",
+      "--depth=1",
+      "--no-tags",
+      "https://github.com/Malnati/private-subscriber.git",
+      pinned,
+    );
+  }
+  const revision = git("rev-parse", temporary ? "FETCH_HEAD" : "HEAD")
+    .toString()
+    .trim();
+  if (temporary && revision !== pinned) throw Error();
   const tree = revision + ":frontend/standalone/push";
   const files = git("ls-tree", "--name-only", tree)
     .toString()
@@ -48,7 +65,9 @@ try {
   );
 } catch {
   console.error(
-    "ERRO — Falha ao preparar o Private Subscriber. Confira o Git, os arquivos rastreados em ../private-subscriber/frontend/standalone/push e a permissão de escrita em .wrangler.",
+    "ERRO — Falha ao preparar o Private Subscriber. Confira o Git, o acesso ao repositório do leitor e a permissão de escrita em .wrangler.",
   );
   process.exitCode = 1;
+} finally {
+  if (temporary) rmSync(temporary, { recursive: true, force: true });
 }

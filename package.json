@@ -1,5 +1,6 @@
 {
   "name": "private-topic",
+  "description": "White-label private messaging with WebAuthn, Web Push and SQLite-backed Durable Objects.",
   "private": true,
   "type": "module",
   "engines": {
@@ -12,18 +13,47 @@
     "test:pwa": "node --disable-warning=ExperimentalWarning --test --test-reporter=./tests/report.js tests/pwa.test.js",
     "test:cloudflare": "node scripts/test-cloudflare.js",
     "test:e2e": "node --disable-warning=ExperimentalWarning --test --test-reporter=./tests/report.js tests/e2e.test.js",
-    "test:coverage": "node --disable-warning=ExperimentalWarning --test --experimental-test-coverage --test-coverage-include=src/*.js --test-coverage-include=scripts/*.js --test-coverage-exclude=tests/** --test-reporter=./tests/report.js tests/unit.test.js tests/worker.test.js tests/cloudflare.test.js tests/gateway.test.js tests/mailbox.test.js tests/report.test.js tests/scripts.test.js"
+    "test:coverage": "node --disable-warning=ExperimentalWarning --test --experimental-test-coverage --test-coverage-include=src/*.js --test-coverage-include=scripts/*.js --test-coverage-exclude=tests/** --test-reporter=./tests/report.js tests/unit.test.js tests/worker.test.js tests/cloudflare.test.js tests/gateway.test.js tests/mailbox.test.js tests/report.test.js tests/scripts.test.js",
+    "setup": "node scripts/setup.js",
+    "prepare:subscriber": "node scripts/prepare-subscriber.js --fetch",
+    "deploy:subscriber": "node scripts/wrangler.js deploy --config wrangler.subscriber.jsonc",
+    "deploy:aneety": "node scripts/wrangler.js deploy --config wrangler.aneety.jsonc",
+    "deploy:subscriber:aneety": "node scripts/wrangler.js deploy --config wrangler.subscriber.aneety.jsonc"
   },
   "dependencies": {
     "@block65/webcrypto-web-push": "2.0.0",
     "@simplewebauthn/server": "14.2.1",
+    "miniflare": "5.20261217.1",
     "qrcode-terminal": "0.12.0"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
-    "miniflare": "5.20261217.1",
     "playwright-core": "1.66.1",
     "prettier": "3.10.3",
     "wrangler": "4.177.0"
+  },
+  "cloudflare": {
+    "label": "Private Topic",
+    "products": [
+      "Workers",
+      "Durable Objects"
+    ],
+    "bindings": {
+      "READER_ORIGIN": {
+        "description": "Exact HTTPS origin of the reader, without a trailing slash. Choose it before pairing devices and keep it stable."
+      },
+      "VAPID_SUBJECT": {
+        "description": "Public contact for Web Push, such as mailto:admin@your-domain.org."
+      },
+      "ADMIN_TOKEN": {
+        "description": "Unique administrative token. Generate all three secrets with `npm run setup` in a fresh checkout."
+      },
+      "PUBLISHERS": {
+        "description": "JSON array of publishers, each with a unique id and token. Use the PUBLISHERS value from setup."
+      },
+      "VAPID_KEYS": {
+        "description": "Unique Web Push key pair as JSON. Use the VAPID_KEYS value from setup and keep it for future deployments."
+      }
+    }
   }
 }

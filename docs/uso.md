@@ -2,7 +2,7 @@
 
 # Receber mensagens na Caixa Privada
 
-Abra a [Caixa Privada](https://private-subscriber.aneety.com) e confira o endereço com o operador. Você vai precisar de internet, de um aparelho com bloqueio de tela e de alguns minutos para confirmar o cadastro com o operador.
+Abra o link do leitor da sua plataforma (na Aneety, [Caixa Privada](https://private-subscriber.aneety.com)) e confira o endereço com o operador. Você vai precisar de internet, de um aparelho com bloqueio de tela e de alguns minutos para confirmar o cadastro com o operador.
 
 ## Vincular o aparelho
 
