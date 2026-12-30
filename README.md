@@ -21,6 +21,8 @@
 
 ## Instalar na sua conta
 
+**Do terminal ao PWA** · [Guia interativo](https://malnati.github.io/private-cli/docs/setup.html) · [Guia em Markdown](https://github.com/Malnati/private-cli/blob/main/docs/setup.md)
+
 Também disponível como [imagem Docker opcional com GHCR](docs/docker.md).
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Malnati/private-topic)
