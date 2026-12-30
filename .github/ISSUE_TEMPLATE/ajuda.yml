@@ -1,0 +1,22 @@
+name: Pedir ajuda
+description: Tire uma dúvida de instalação ou uso.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Esta issue do Private Topic é pública. Use exemplos fictícios, sem dados pessoais, convites, tokens ou mensagens reais.
+        Para vulnerabilidades, siga a [política de segurança](https://github.com/Malnati/private-topic/blob/main/SECURITY.md).
+  - type: textarea
+    id: pergunta
+    attributes:
+      label: Qual é a sua dúvida?
+      description: Explique a tarefa e o que já tentou. Para recuperar acesso, procure o administrador da instalação.
+    validations:
+      required: true
+  - type: textarea
+    id: ambiente
+    attributes:
+      label: Ambiente
+      description: Versão do Worker, operação, ambiente local ou hospedado e código HTTP, sem cabeçalhos nem IDs.
+    validations:
+      required: false

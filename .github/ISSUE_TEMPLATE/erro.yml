@@ -1,0 +1,36 @@
+name: Relatar um erro
+description: Descreva um problema reproduzível com dados fictícios.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Esta issue do Private Topic é pública. Use exemplos fictícios, sem dados pessoais, convites, tokens ou mensagens reais.
+        Para vulnerabilidades, siga a [política de segurança](https://github.com/Malnati/private-topic/blob/main/SECURITY.md).
+  - type: textarea
+    id: passos
+    attributes:
+      label: Quais passos levam ao erro?
+      description: Por exemplo, ao enviar uma mensagem fictícia com o publicador simulado, recebi uma resposta inesperada.
+    validations:
+      required: true
+  - type: textarea
+    id: esperado
+    attributes:
+      label: O que você esperava?
+      description: Descreva o resultado esperado.
+    validations:
+      required: true
+  - type: textarea
+    id: resultado
+    attributes:
+      label: O que aconteceu?
+      description: Se houver uma mensagem de erro, remova informações sensíveis antes de colá-la.
+    validations:
+      required: true
+  - type: textarea
+    id: ambiente
+    attributes:
+      label: Ambiente
+      description: Versão do Worker, operação, ambiente local ou hospedado e código HTTP, sem cabeçalhos nem IDs.
+    validations:
+      required: false
